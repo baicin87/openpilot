@@ -28,7 +28,8 @@ class CarControllerParams:
       self.STEER_STEP = 2              # 2 = 50 Hz like the stock camera, 1 = 100 Hz
       # max applicable torque: above 1439 the EPS sets Steer_Error_1 (LKAS fault) after ~120 ms (tested at 2047)
       self.STEER_MAX = 1439
-      self.STEER_DELTA_UP = 17 * self.STEER_STEP  # 0.85 s to max torque at any rate
+      # 0.72 s to max torque at any rate. 20 is the highest value that passes the ISO 11270 lateral jerk test (2.97 <= 3.0 m/s^3)
+      self.STEER_DELTA_UP = 20 * self.STEER_STEP
       # must match panda safety max_rate_down (70): when the driver overrides, panda requires the torque
       # to drop by at least 70 per message, otherwise every steering message is blocked and the EPS faults
       self.STEER_DELTA_DOWN = 70
