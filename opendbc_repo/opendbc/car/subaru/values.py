@@ -25,10 +25,10 @@ class CarControllerParams:
       self.STEER_DELTA_UP = 40
       self.STEER_DELTA_DOWN = 40
     elif CP.carFingerprint == CAR.SUBARU_IMPREZA_2020:
-      # 50 Hz like the stock camera (default STEER_STEP = 2)
+      self.STEER_STEP = 2              # 2 = 50 Hz like the stock camera, 1 = 100 Hz
       # max applicable torque: above 1439 the EPS sets Steer_Error_1 (LKAS fault) after ~120 ms (tested at 2047)
       self.STEER_MAX = 1439
-      self.STEER_DELTA_UP = 34         # 0.85 s to max torque
+      self.STEER_DELTA_UP = 17 * self.STEER_STEP  # 0.85 s to max torque at any rate
       # must match panda safety max_rate_down (70): when the driver overrides, panda requires the torque
       # to drop by at least 70 per message, otherwise every steering message is blocked and the EPS faults
       self.STEER_DELTA_DOWN = 70
