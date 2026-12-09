@@ -59,6 +59,10 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate == CAR.SUBARU_IMPREZA_2020:
       ret.steerActuatorDelay = 0.1
+      # EU Impreza 2020: values learned by torqued on this car with STEER_MAX 1439 (12000 points)
+      # torque_data defaults are 2.61 / 0.15, also used as substitute by the Crosstrek and Forester hybrids
+      ret.lateralTuning.torque.latAccelFactor = 1.87
+      ret.lateralTuning.torque.friction = 0.14
 
     elif candidate == CAR.SUBARU_CROSSTREK_HYBRID:
       ret.steerActuatorDelay = 0.1
