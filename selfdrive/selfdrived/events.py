@@ -504,7 +504,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Slow Down",
       "Curve Ahead Too Fast",
       AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.none, AudibleAlert.prompt, 2.),
+      Priority.MID, VisualAlert.steerRequired, AudibleAlert.prompt, 2.),
   },
 
   EventName.steerTempUnavailableSilent: {
