@@ -245,7 +245,7 @@ class SelfdriveD:
 
       model = self.sm['modelV2']
       self.curve_warning.update(self.sm.logMonoTime['modelV2'] * 1e-9, CS.vEgo, get_lat_accel_limit(lat_accel_factor),
-                                CS.leftBlinker or CS.rightBlinker, CS.brakePressed,
+                                CS.leftBlinker or CS.rightBlinker, CS.brakePressed, CS.steeringPressed,
                                 model.orientationRate.z, model.velocity.x, model.position.x, model.position.t)
     if self.curve_warning.active and self.sm.all_checks(['modelV2']):
       self.events.add(EventName.curveTooFast)

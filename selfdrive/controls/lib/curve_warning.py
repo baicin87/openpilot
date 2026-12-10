@@ -24,6 +24,7 @@ MIN_MODEL_SPEED = 1.5        # m/s, curvature is unreliable below this
 ON_FRAMES = 4                # 0.2 s at the model's 20 Hz
 COOLDOWN = 4.0               # s between two warnings
 BLINKER_COOLDOWN = 3.0       # s after the turn signal is released
+STEERING_COOLDOWN = 0.5      # s after the driver stops steering, short: openpilot has to make the curve again
 
 
 def get_lat_accel_limit(lat_accel_factor):
@@ -57,14 +58,19 @@ class CurveWarning:
     self.frames = 0
     self.last_warning_t = -math.inf
     self.last_blinker_t = -math.inf
+    self.last_steering_t = -math.inf
 
-  def update(self, t, v_ego, lat_accel_limit, blinker, brake_pressed, yaw_rates, speeds, distances, times):
+  def update(self, t, v_ego, lat_accel_limit, blinker, brake_pressed, steering_pressed, yaw_rates, speeds, distances, times):
     """Call once per modelV2 message. t is monotonic time in seconds."""
     if blinker:
       self.last_blinker_t = t
+    if steering_pressed:
+      self.last_steering_t = t
 
     valid = len(times) > 0 and len(yaw_rates) == len(speeds) == len(distances) == len(times)
-    if not valid or v_ego < MIN_SPEED or brake_pressed or t - self.last_blinker_t < BLINKER_COOLDOWN:
+    # The driver is already handling the curve: braking, turning or steering
+    driver_handling = brake_pressed or t - self.last_blinker_t < BLINKER_COOLDOWN or t - self.last_steering_t < STEERING_COOLDOWN
+    if not valid or v_ego < MIN_SPEED or driver_handling:
       self.active = False
       self.frames = 0
       return False
