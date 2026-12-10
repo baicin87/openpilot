@@ -499,12 +499,13 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   # ********** events only containing alerts that display while engaged **********
 
+  # Lower priority than the alerts for steering that is already saturated or unavailable
   EventName.curveTooFast: {
     ET.WARNING: Alert(
       "Slow Down",
       "Curve Ahead Too Fast",
       AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.steerRequired, AudibleAlert.prompt, 2.),
+      Priority.LOWER, VisualAlert.steerRequired, AudibleAlert.prompt, 2.),
   },
 
   EventName.steerTempUnavailableSilent: {
