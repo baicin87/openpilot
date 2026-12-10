@@ -15,6 +15,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.selfdrive.car.car_specific import CarSpecificEvents
+from openpilot.selfdrive.controls.lib.curve_warning import CurveWarning
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
@@ -60,6 +61,7 @@ class SelfdriveD:
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
+    self.curve_warning = CurveWarning()
     self.excessive_actuation_check = ExcessiveActuationCheck()
     self.excessive_actuation = self.params.get("Offroad_ExcessiveActuation") is not None
 
@@ -232,6 +234,14 @@ class SelfdriveD:
     if self.is_ldw_enabled and self.sm.valid['driverAssistance']:
       if self.sm['driverAssistance'].leftLaneDeparture or self.sm['driverAssistance'].rightLaneDeparture:
         self.events.add(EventName.ldw)
+
+    # Curve ahead too fast for the current speed
+    if self.sm.updated['modelV2']:
+      model = self.sm['modelV2']
+      self.curve_warning.update(self.sm.logMonoTime['modelV2'] * 1e-9, CS.vEgo, CS.leftBlinker or CS.rightBlinker, CS.brakePressed,
+                                model.orientationRate.z, model.velocity.x, model.position.x, model.position.t)
+    if self.curve_warning.active and self.sm.all_checks(['modelV2']):
+      self.events.add(EventName.curveTooFast)
 
     # ******************************************************************************************
     #  NOTE: To fork maintainers.
