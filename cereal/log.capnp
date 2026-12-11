@@ -836,6 +836,9 @@ struct SelfdriveState {
   experimentalMode @10 :Bool;
   personality @11 :LongitudinalPersonality;
 
+  # m/s, top speed the steering can hold through the curves ahead (warning boundary), 0 if there is no curve
+  curveSpeed @13 :Float32;
+
   enum OpenpilotState @0xdbe58b96d2d1ac61 {
     disabled @0;
     preEnabled @1;

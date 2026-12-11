@@ -1,4 +1,6 @@
-from openpilot.selfdrive.controls.lib.curve_warning import DEFAULT_LAT_ACCEL, MAX_LAT_ACCEL, CurveWarning, get_lat_accel_limit, required_decel
+import math
+
+from openpilot.selfdrive.controls.lib.curve_warning import DEFAULT_LAT_ACCEL, MAX_LAT_ACCEL, CurveWarning, advised_speed, get_lat_accel_limit, required_decel
 
 T_IDXS = [10 * (i / 32)**2 for i in range(33)]
 DT = 0.05
@@ -71,3 +73,20 @@ class TestCurveWarning:
     active = [warning.update(i * DT, v, LIMIT, 0.0, False, False, i < 40, yaw_rates, [v] * len(T_IDXS), distances, T_IDXS) for i in range(80)]
     assert not any(active[:40])
     assert any(active[40:60])
+
+  def test_advised_speed(self):
+    def path(v, radius):
+      return [v / radius] * len(T_IDXS), [v] * len(T_IDXS), [v * i + 40 for i in T_IDXS], T_IDXS
+    v = 60 / 3.6
+    assert advised_speed(v, LIMIT, 0.0, [0.0] * len(T_IDXS), *path(v, 1)[1:]) == math.inf
+    advised = advised_speed(v, LIMIT, 0.0, *path(v, 60))
+    # it is the warning boundary: just below it no braking is needed past DECEL_ON, just above it is
+    assert required_decel(advised - 0.1, LIMIT, 0.0, *path(v, 60)) < 0.5 < required_decel(advised + 0.1, LIMIT, 0.0, *path(v, 60))
+    assert advised_speed(v, LIMIT, 0.0, *path(v, 40)) < advised < advised_speed(v, LIMIT, 0.0, *path(v, 100))
+    assert advised_speed(v, LIMIT, 0.05, *path(v, 60)) > advised
+
+  def test_advised_speed_published_by_update(self):
+    warning, v = CurveWarning(), 60 / 3.6
+    assert warning.advised_speed == math.inf
+    warning.update(1.0, v, LIMIT, 0.0, False, False, False, [v / 60] * len(T_IDXS), [v] * len(T_IDXS), [v * i for i in T_IDXS], T_IDXS)
+    assert warning.advised_speed < v

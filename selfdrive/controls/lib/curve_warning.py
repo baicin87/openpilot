@@ -38,23 +38,43 @@ def get_lat_accel_limit(lat_accel_factor):
   return min(TORQUE_USE * lat_accel_factor, MAX_LAT_ACCEL)
 
 
-def required_decel(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times):
-  """Strongest constant braking needed along the predicted path, after the reaction time.
+def _curve_points(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times):
+  """(distance, top speed the steering can hold there) for each usable point of the predicted path.
   roll is the road bank in radians: the steering only has to provide the lateral accel gravity doesn't."""
-  worst = 0.0
   gain = float(np.interp(v_ego, CURVATURE_GAIN_BP, CURVATURE_GAIN_V))
   for r, v, d, t in zip(yaw_rates, speeds, distances, times, strict=True):
-    if not MIN_T <= t <= MAX_T or v < MIN_MODEL_SPEED:
+    if not MIN_T <= t <= MAX_T or v < MIN_MODEL_SPEED or r == 0.0:
       continue
     # Curvature, not r * v: the model already slows down for curves, the cruise control does not
     curvature = abs(r) / v * (1 + gain * min(t, CURVATURE_GAIN_MAX_T))
     # Same sign convention as latcontrol_torque: the torque follows desired lateral accel minus roll * g
     limit = max(lat_accel_limit + roll * ACCELERATION_DUE_TO_GRAVITY * math.copysign(1.0, r), MIN_LAT_ACCEL)
-    if curvature * v_ego**2 <= limit:
+    yield d, math.sqrt(limit / curvature)
+
+
+def required_decel(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times):
+  """Strongest constant braking needed along the predicted path, after the reaction time."""
+  worst = 0.0
+  for d, v_curve in _curve_points(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times):
+    if v_ego <= v_curve:
       continue
     braking_distance = max(d - v_ego * REACTION_TIME, 1.0)
-    worst = max(worst, (v_ego**2 - limit / curvature) / (2 * braking_distance))
+    worst = max(worst, (v_ego**2 - v_curve**2) / (2 * braking_distance))
   return worst
+
+
+def advised_speed(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times):
+  """Top speed from which the curves ahead can still be taken braking at DECEL_ON after the reaction time:
+  the boundary of the warning. math.inf if the path has no curve."""
+  best = math.inf
+  a, rt = DECEL_ON, REACTION_TIME
+  for d, v_curve in _curve_points(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times):
+    # solves v^2 - v_curve^2 = 2 * a * (d - v * rt)
+    v = -a * rt + math.sqrt((a * rt)**2 + v_curve**2 + 2 * a * max(d, 0.0))
+    if d - v * rt < 1.0:
+      v = math.sqrt(v_curve**2 + 2 * a)
+    best = min(best, v)
+  return best
 
 
 class CurveWarning:
@@ -66,6 +86,7 @@ class CurveWarning:
     self.last_warning_t = -math.inf
     self.last_blinker_t = -math.inf
     self.last_steering_t = -math.inf
+    self.advised_speed = math.inf  # m/s
 
   def update(self, t, v_ego, lat_accel_limit, roll, blinker, brake_pressed, steering_pressed, yaw_rates, speeds, distances, times):
     """Call once per modelV2 message. t is monotonic time in seconds, roll the road bank in radians."""
@@ -75,6 +96,7 @@ class CurveWarning:
       self.last_steering_t = t
 
     valid = len(times) > 0 and len(yaw_rates) == len(speeds) == len(distances) == len(times)
+    self.advised_speed = advised_speed(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times) if valid else math.inf
     # The driver is already handling the curve: braking, turning or steering
     driver_handling = brake_pressed or t - self.last_blinker_t < BLINKER_COOLDOWN or t - self.last_steering_t < STEERING_COOLDOWN
     if not valid or v_ego < MIN_SPEED or driver_handling:

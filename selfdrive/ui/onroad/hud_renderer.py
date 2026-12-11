@@ -22,6 +22,8 @@ class UIConfig:
   set_speed_width_metric: int = 200
   set_speed_width_imperial: int = 172
   set_speed_height: int = 204
+  advised_speed_height: int = 150
+  advised_speed_gap: int = 20
   wheel_icon_size: int = 144
 
 
@@ -31,6 +33,8 @@ class FontSizes:
   speed_unit: int = 66
   max_speed: int = 40
   set_speed: int = 90
+  advised_label: int = 32
+  advised_speed: int = 72
 
 
 @dataclass(frozen=True)
@@ -49,7 +53,19 @@ class Colors:
   BORDER_TRANSLUCENT = rl.Color(255, 255, 255, 75)
   HEADER_GRADIENT_START = rl.Color(0, 0, 0, 114)
   HEADER_GRADIENT_END = rl.BLANK
+  ADVISED_LOWER = rl.Color(255, 175, 3, 255)
+  ADVISED_EXCEEDED = rl.Color(255, 80, 60, 255)
 
+
+# The advised speed follows a tighter curve at once and a looser one slowly, so it doesn't flicker
+ADVISED_TAU_DOWN = 0.3  # s
+ADVISED_TAU_UP = 1.5    # s
+ADVISED_MAX_KPH = 150   # above this the road ahead is straight enough to show nothing
+# hysteresis, so the color doesn't blink when the speeds hover around a threshold
+ADVISED_LIMITED_ON_KPH = 1.0    # orange once the curves ahead need this much less than the set speed
+ADVISED_LIMITED_OFF_KPH = 0.3
+ADVISED_EXCEEDED_ON_KPH = 3.0   # red once the car is this much faster than the curves ahead allow
+ADVISED_EXCEEDED_OFF_KPH = 1.0
 
 UI_CONFIG = UIConfig()
 FONT_SIZES = FontSizes()
@@ -65,6 +81,11 @@ class HudRenderer(Widget):
     self.set_speed: float = SET_SPEED_NA
     self.speed: float = 0.0
     self.v_ego_cluster_seen: bool = False
+    self.curve_speed: float = 0.0     # in display units, 0 if no curve ahead
+    self.advised_speed: float = 0.0   # in display units, 0 to show nothing
+    self.advised_limited: bool = False  # True when the curves ahead lower it below the set speed
+    self.advised_exceeded: bool = False  # True when the car is faster than the curves ahead allow
+    self._curve_speed_filtered: float = 0.0
 
     self._font_semi_bold: rl.Font = gui_app.font(FontWeight.SEMI_BOLD)
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
@@ -79,6 +100,11 @@ class HudRenderer(Widget):
       self.is_cruise_set = False
       self.set_speed = SET_SPEED_NA
       self.speed = 0.0
+      self.curve_speed = 0.0
+      self.advised_speed = 0.0
+      self.advised_limited = False
+      self.advised_exceeded = False
+      self._curve_speed_filtered = 0.0
       return
 
     controls_state = sm['controlsState']
@@ -100,6 +126,30 @@ class HudRenderer(Widget):
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
     self.speed = max(0.0, v_ego * speed_conversion)
 
+    # Advised speed: the set speed, lowered when the steering can't hold the curves ahead at that speed
+    max_speed = ADVISED_MAX_KPH * (1 if ui_state.is_metric else KM_TO_MILE)
+    curve_speed = sm['selfdriveState'].curveSpeed * speed_conversion
+    target = curve_speed if 0 < curve_speed < max_speed else max_speed
+    filtered = self._curve_speed_filtered if self._curve_speed_filtered > 0 else target
+    tau = ADVISED_TAU_DOWN if target < filtered else ADVISED_TAU_UP
+    self._curve_speed_filtered = filtered + (target - filtered) * min(max(rl.get_frame_time(), 0.0) / tau, 1.0)
+    self.curve_speed = self._curve_speed_filtered if self._curve_speed_filtered < max_speed - 0.5 else 0.0
+
+    unit = 1 if ui_state.is_metric else KM_TO_MILE
+    if self.curve_speed <= 0:
+      self.advised_limited = self.advised_exceeded = False
+    else:
+      margin = (ADVISED_LIMITED_OFF_KPH if self.advised_limited else ADVISED_LIMITED_ON_KPH) * unit
+      self.advised_limited = not self.is_cruise_set or self.curve_speed < self.set_speed - margin
+      # also when the driver is above a set speed the curve allows, pressing the gas
+      margin = (ADVISED_EXCEEDED_OFF_KPH if self.advised_exceeded else ADVISED_EXCEEDED_ON_KPH) * unit
+      self.advised_exceeded = self.speed > self.curve_speed + margin
+
+    if self.advised_limited:
+      self.advised_speed = self.curve_speed
+    else:
+      self.advised_speed = self.set_speed if self.is_cruise_set else 0.0
+
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
     # Draw the header background
@@ -114,6 +164,7 @@ class HudRenderer(Widget):
 
     if self.is_cruise_available:
       self._draw_set_speed(rect)
+      self._draw_advised_speed(rect)
 
     self._draw_current_speed(rect)
 
@@ -166,6 +217,36 @@ class HudRenderer(Widget):
       0,
       set_speed_color,
     )
+
+  def _draw_advised_speed(self, rect: rl.Rectangle) -> None:
+    """Draw the advised speed box below MAX: white when it's the set speed, orange when the curves ahead
+    need less, red when the car is already faster than the curves ahead allow."""
+    width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
+    x = rect.x + 60 + (UI_CONFIG.set_speed_width_imperial - width) // 2
+    y = rect.y + 45 + UI_CONFIG.set_speed_height + UI_CONFIG.advised_speed_gap
+
+    box = rl.Rectangle(x, y, width, UI_CONFIG.advised_speed_height)
+    rl.draw_rectangle_rounded(box, 0.35, 10, COLORS.BLACK_TRANSLUCENT)
+    rl.draw_rectangle_rounded_lines_ex(box, 0.35, 10, 6, COLORS.BORDER_TRANSLUCENT)
+
+    label = tr("ADVISED")
+    label_width = measure_text_cached(self._font_semi_bold, label, FONT_SIZES.advised_label).x
+    rl.draw_text_ex(self._font_semi_bold, label, rl.Vector2(x + (width - label_width) / 2, y + 20),
+                    FONT_SIZES.advised_label, 0, COLORS.GREY)
+
+    color = COLORS.DARK_GREY
+    if self.advised_speed > 0:
+      text = str(round(self.advised_speed))
+      if self.advised_exceeded:
+        color = COLORS.ADVISED_EXCEEDED
+      elif self.advised_limited:
+        color = COLORS.ADVISED_LOWER
+      else:
+        color = COLORS.WHITE
+    else:
+      text = CRUISE_DISABLED_CHAR
+    text_width = measure_text_cached(self._font_bold, text, FONT_SIZES.advised_speed).x
+    rl.draw_text_ex(self._font_bold, text, rl.Vector2(x + (width - text_width) / 2, y + 62), FONT_SIZES.advised_speed, 0, color)
 
   def _draw_current_speed(self, rect: rl.Rectangle) -> None:
     """Draw the current vehicle speed and unit."""
