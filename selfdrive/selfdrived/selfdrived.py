@@ -243,8 +243,9 @@ class SelfdriveD:
         use_live = self.sm.all_checks(['liveTorqueParameters']) and torque_params.useParams
         lat_accel_factor = torque_params.latAccelFactorFiltered if use_live else self.CP.lateralTuning.torque.latAccelFactor
 
+      roll = self.sm['liveParameters'].roll if self.sm.all_checks(['liveParameters']) else 0.0
       model = self.sm['modelV2']
-      self.curve_warning.update(self.sm.logMonoTime['modelV2'] * 1e-9, CS.vEgo, get_lat_accel_limit(lat_accel_factor),
+      self.curve_warning.update(self.sm.logMonoTime['modelV2'] * 1e-9, CS.vEgo, get_lat_accel_limit(lat_accel_factor), roll,
                                 CS.leftBlinker or CS.rightBlinker, CS.brakePressed, CS.steeringPressed,
                                 model.orientationRate.z, model.velocity.x, model.position.x, model.position.t)
     if self.curve_warning.active and self.sm.all_checks(['modelV2']):

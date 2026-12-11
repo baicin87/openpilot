@@ -2,9 +2,13 @@ import math
 
 import numpy as np
 
-# Steering authority: the lateral accel reached at full torque is about latAccelFactor minus the friction.
-# On the Impreza 2020 (factor 1.87) it was measured between 1.6 and 2.0 m/s^2 at 27-49 km/h
-TORQUE_USE = 0.85            # fraction of latAccelFactor that can be relied on
+from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY
+
+# Steering authority: the lateral accel reached at full torque on a flat road.
+# On the Impreza 2020 (learned factor 1.67) it was measured at 1.35-1.9 m/s^2 at 27-48 km/h at full torque,
+# the spread explained by the road bank, which is added per curve like latcontrol_torque does
+TORQUE_USE = 1.0             # fraction of latAccelFactor that can be relied on
+MIN_LAT_ACCEL = 0.5          # m/s^2, floor for roads banked away from the curve
 MAX_LAT_ACCEL = 2.5          # m/s^2, margin below the 3 m/s^2 openpilot never exceeds, for cars with more torque
 DEFAULT_LAT_ACCEL = 1.6      # m/s^2, cars without a torque tune
 
@@ -34,8 +38,9 @@ def get_lat_accel_limit(lat_accel_factor):
   return min(TORQUE_USE * lat_accel_factor, MAX_LAT_ACCEL)
 
 
-def required_decel(v_ego, lat_accel_limit, yaw_rates, speeds, distances, times):
-  """Strongest constant braking needed along the predicted path, after the reaction time."""
+def required_decel(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times):
+  """Strongest constant braking needed along the predicted path, after the reaction time.
+  roll is the road bank in radians: the steering only has to provide the lateral accel gravity doesn't."""
   worst = 0.0
   gain = float(np.interp(v_ego, CURVATURE_GAIN_BP, CURVATURE_GAIN_V))
   for r, v, d, t in zip(yaw_rates, speeds, distances, times, strict=True):
@@ -43,10 +48,12 @@ def required_decel(v_ego, lat_accel_limit, yaw_rates, speeds, distances, times):
       continue
     # Curvature, not r * v: the model already slows down for curves, the cruise control does not
     curvature = abs(r) / v * (1 + gain * min(t, CURVATURE_GAIN_MAX_T))
-    if curvature * v_ego**2 <= lat_accel_limit:
+    # Same sign convention as latcontrol_torque: the torque follows desired lateral accel minus roll * g
+    limit = max(lat_accel_limit + roll * ACCELERATION_DUE_TO_GRAVITY * math.copysign(1.0, r), MIN_LAT_ACCEL)
+    if curvature * v_ego**2 <= limit:
       continue
     braking_distance = max(d - v_ego * REACTION_TIME, 1.0)
-    worst = max(worst, (v_ego**2 - lat_accel_limit / curvature) / (2 * braking_distance))
+    worst = max(worst, (v_ego**2 - limit / curvature) / (2 * braking_distance))
   return worst
 
 
@@ -60,8 +67,8 @@ class CurveWarning:
     self.last_blinker_t = -math.inf
     self.last_steering_t = -math.inf
 
-  def update(self, t, v_ego, lat_accel_limit, blinker, brake_pressed, steering_pressed, yaw_rates, speeds, distances, times):
-    """Call once per modelV2 message. t is monotonic time in seconds."""
+  def update(self, t, v_ego, lat_accel_limit, roll, blinker, brake_pressed, steering_pressed, yaw_rates, speeds, distances, times):
+    """Call once per modelV2 message. t is monotonic time in seconds, roll the road bank in radians."""
     if blinker:
       self.last_blinker_t = t
     if steering_pressed:
@@ -75,7 +82,7 @@ class CurveWarning:
       self.frames = 0
       return False
 
-    decel = required_decel(v_ego, lat_accel_limit, yaw_rates, speeds, distances, times)
+    decel = required_decel(v_ego, lat_accel_limit, roll, yaw_rates, speeds, distances, times)
     if self.active:
       self.active = decel > DECEL_OFF
       self.last_warning_t = t
