@@ -103,6 +103,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     startupCruiseCanceled @105;
     fcw @65;
     sleepWarning @106;
+    curveTooFast @107;
     steerSaturated @66;
     belowEngageSpeed @67;
     noGps @68;
@@ -829,6 +830,9 @@ struct SelfdriveState {
 
   # configurable driving settings
   personality @11 :LongitudinalPersonality;
+
+  # m/s, top speed the steering can hold through the curves ahead (warning boundary), 0 if there is no curve
+  curveSpeed @14 :Float32;
 
   enum AudibleAlert {
     none @0;
