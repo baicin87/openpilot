@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import os
 import time
 import threading
@@ -19,6 +20,7 @@ from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
+from openpilot.selfdrive.controls.lib.curve_warning import CurveWarning, get_lat_accel_limit
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
 from openpilot.selfdrive.selfdrived.state import StateMachine
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroad_alert
@@ -64,6 +66,7 @@ class SelfdriveD:
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
+    self.curve_warning = CurveWarning()
     self.excessive_actuation_check = ExcessiveActuationCheck()
     self.excessive_actuation = self.params.get("Offroad_ExcessiveActuation") is not None
     self.big_model_loading = False
@@ -299,6 +302,22 @@ class SelfdriveD:
     if self.is_ldw_enabled and self.sm.valid['driverAssistance']:
       if self.sm['driverAssistance'].leftLaneDeparture or self.sm['driverAssistance'].rightLaneDeparture:
         self.events.add(EventName.ldw)
+
+    # Curve ahead too tight for the steering torque available, at the current speed
+    if self.sm.updated['modelV2']:
+      lat_accel_factor = None
+      if self.CP.lateralTuning.which() == 'torque':
+        torque_params = self.sm['lateralTorqueParameters']
+        use_live = self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams
+        lat_accel_factor = torque_params.latAccelFactorFiltered if use_live else self.CP.lateralTuning.torque.latAccelFactor
+
+      roll = self.sm['vehicleParameters'].roll if self.sm.all_checks(['vehicleParameters']) else 0.0
+      model = self.sm['modelV2']
+      self.curve_warning.update(self.sm.logMonoTime['modelV2'] * 1e-9, CS.vEgo, get_lat_accel_limit(lat_accel_factor), roll,
+                                CS.leftBlinker or CS.rightBlinker, CS.brakePressed, CS.steeringPressed,
+                                model.orientationRate.z, model.velocity.x, model.position.x, model.position.t)
+    if self.curve_warning.active and self.sm.all_checks(['modelV2']):
+      self.events.add(EventName.curveTooFast)
 
     # ******************************************************************************************
     #  NOTE: To fork maintainers.
@@ -544,6 +563,7 @@ class SelfdriveD:
     ss.state = self.state_machine.state
     ss.engageable = not self.events.contains(ET.NO_ENTRY)
     ss.personality = self.personality
+    ss.curveSpeed = self.curve_warning.advised_speed if math.isfinite(self.curve_warning.advised_speed) else 0.0
 
     ss.alertText1 = self.AM.current_alert.alert_text_1
     ss.alertText2 = self.AM.current_alert.alert_text_2
