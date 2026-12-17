@@ -60,10 +60,11 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.2, 0.3], [0.02, 0.03]]
 
     elif candidate == CAR.SUBARU_IMPREZA_2020:
-      ret.lateralTuning.init('pid')
-      ret.lateralTuning.pid.kf = 0.00005
-      ret.lateralTuning.pid.kiBP, ret.lateralTuning.pid.kpBP = [[0., 14., 23.], [0., 14., 23.]]
-      ret.lateralTuning.pid.kpV, ret.lateralTuning.pid.kiV = [[0.045, 0.042, 0.20], [0.04, 0.035, 0.045]]
+      ret.steerActuatorDelay = 0.1
+      # EU Impreza 2020: values learned by torqued on this car with STEER_MAX 1439 (12000 points)
+      # torque_data defaults are 2.61 / 0.15, also used as substitute by the Crosstrek and Forester hybrids
+      ret.lateralTuning.torque.latAccelFactor = 1.87
+      ret.lateralTuning.torque.friction = 0.14
 
     elif candidate == CAR.SUBARU_CROSSTREK_HYBRID:
       ret.steerActuatorDelay = 0.1
