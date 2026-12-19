@@ -6,6 +6,16 @@ from opendbc.car.interfaces import CarStateBase
 from opendbc.car.subaru.values import DBC, CanBus, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
 
+# Below 50 km/h, with the wheel past 90 deg and a light hand on it (driver torque under 72), the EPS sets Steer_Warning
+# about 0.15 s later and refuses to steer for several seconds. It reads the VDC's angle (Brake_Pressure_L_R), not its own.
+# Stop steering before that, once per turn: toggling the request can latch Steer_Error_1 until the next ignition.
+# Reported as a temporary fault, so that torque and request drop together, which panda always allows.
+# Measured by mpurnell1 on a 2019-21 Forester EPS, matches all 21 faults past 90 deg logged on a 2020 Impreza.
+HIGH_ANGLE_CUT_DEG = 88
+HIGH_ANGLE_RESTORE_DEG = 84
+HIGH_ANGLE_GATE_SPEED_KPH = 50
+HIGH_ANGLE_HANDS_ON_TORQUE = 120
+
 
 class CarState(CarStateBase):
   def __init__(self, CP):
@@ -15,6 +25,7 @@ class CarState(CarStateBase):
 
     # Steering_Torque (steering angle) is sent by the EPS at 50 Hz, independent of our steer command rate
     self.angle_rate_calulator = CanSignalRateCalculator(50)
+    self.high_angle_cut = False
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -113,7 +124,16 @@ class CarState(CarStateBase):
       self.cruise_button = cp_cam.vl["ES_Distance"]["Cruise_Button"]
       self.ready = not cp_cam.vl["ES_DashStatus"]["Not_Ready_Startup"]
     else:
-      ret.steerFaultTemporary = cp.vl["Steering_Torque"]["Steer_Warning"] == 1
+      if self.CP.flags & SubaruFlags.STEER_RATE_LIMITED:
+        eps_angle = abs(cp.vl["Brake_Pressure_L_R"]["Steering_Angle"])
+        below_gate_speed = cp.vl["Brake_Pedal"]["Speed"] < HIGH_ANGLE_GATE_SPEED_KPH
+        hands_on = abs(ret.steeringTorque) >= HIGH_ANGLE_HANDS_ON_TORQUE
+        if below_gate_speed and eps_angle >= HIGH_ANGLE_CUT_DEG and not hands_on:
+          self.high_angle_cut = True
+        elif eps_angle < HIGH_ANGLE_RESTORE_DEG or not below_gate_speed:
+          self.high_angle_cut = False
+
+      ret.steerFaultTemporary = cp.vl["Steering_Torque"]["Steer_Warning"] == 1 or self.high_angle_cut
       ret.cruiseState.nonAdaptive = cp_cam.vl["ES_DashStatus"]["Conventional_Cruise"] == 1
       ret.cruiseState.standstill = cp_cam.vl["ES_DashStatus"]["Cruise_State"] == 3
       ret.stockFcw = (cp_cam.vl["ES_LKAS_State"]["LKAS_Alert"] == 1) or \

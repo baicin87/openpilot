@@ -1,14 +1,18 @@
+from collections import deque
+
 import numpy as np
 from opendbc.can import CANPacker
-from opendbc.car import Bus, make_tester_present_msg
+from opendbc.car import Bus, DT_CTRL, make_tester_present_msg
 from opendbc.car.lateral import apply_driver_steer_torque_limits, common_fault_avoidance
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.subaru import subarucan
 from opendbc.car.subaru.values import DBC, GLOBAL_ES_ADDR, CanBus, CarControllerParams, SubaruFlags
 
-# FIXME: These limits aren't exact. The real limit is more than likely over a larger time period and
-# involves the total steering angle change rather than rate, but these limits work well for now
+# The EPS sets Steer_Warning once the wheel has turned about 20 deg within a second of unbroken request with no hand on it.
+# One message without the request restarts that second. The rate limit catches a wheel too fast for the messages a cut has to wait.
 MAX_STEER_RATE = 25  # deg/s
+MAX_STEER_ANGLE_CHANGE = 14  # deg
+STEER_ANGLE_CHANGE_WINDOW = 1.0  # s
 MAX_STEER_RATE_FRAMES = 14  # tx control frames needed before torque can be cut
 
 
@@ -21,6 +25,7 @@ class CarController(CarControllerBase):
     self.steer_rate_counter = 0
 
     self.p = CarControllerParams(CP)
+    self.steer_angles = deque(maxlen=round(STEER_ANGLE_CHANGE_WINDOW / (DT_CTRL * self.p.STEER_STEP)))
     self.packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
 
   def update(self, CC, CS, now_nanos):
@@ -49,9 +54,13 @@ class CarController(CarControllerBase):
 
         if self.CP.flags & SubaruFlags.STEER_RATE_LIMITED:
           # Steering rate fault prevention
+          self.steer_angles.append(CS.out.steeringAngleDeg)
+          turning_too_far = abs(CS.out.steeringAngleDeg - self.steer_angles[0]) > MAX_STEER_ANGLE_CHANGE
           self.steer_rate_counter, apply_steer_req = \
-            common_fault_avoidance(abs(CS.out.steeringRateDeg) > MAX_STEER_RATE, apply_steer_req,
+            common_fault_avoidance(turning_too_far or abs(CS.out.steeringRateDeg) > MAX_STEER_RATE, apply_steer_req,
                                    self.steer_rate_counter, MAX_STEER_RATE_FRAMES // self.p.STEER_STEP)
+          if not apply_steer_req:
+            self.steer_angles.clear()
 
         can_sends.append(subarucan.create_steering_control(self.packer, apply_torque, apply_steer_req))
 
