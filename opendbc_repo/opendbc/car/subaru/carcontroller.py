@@ -15,6 +15,14 @@ MAX_STEER_RATE_FRAMES = 14  # tx control frames needed before torque can be cut
 MAX_STEER_ANGLE_CHANGE = 14  # deg, leaves room for the messages a cut has to wait
 STEER_ANGLE_CHANGE_WINDOW = 1.0  # s
 
+# Below 50 km/h, the EPS faults about 0.15 s after the wheel passes 90 deg with a light hand on it (driver torque under 72),
+# and refuses to steer for several seconds. Pause steering just before that, until the wheel comes back.
+# Pause once per turn: toggling the request there can cause a permanent fault.
+STEER_PAUSE_ANGLE = 88  # deg
+STEER_RESUME_ANGLE = 84  # deg
+STEER_PAUSE_MAX_SPEED = 50  # km/h
+STEER_PAUSE_MAX_DRIVER_TORQUE = 120
+
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -23,10 +31,18 @@ class CarController(CarControllerBase):
 
     self.cruise_button_prev = 0
     self.steer_rate_counter = 0
+    self.steer_paused = False
 
     self.p = CarControllerParams(CP)
     self.steer_angles = deque(maxlen=round(STEER_ANGLE_CHANGE_WINDOW / (DT_CTRL * self.p.STEER_STEP)))
     self.packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
+
+  def update_steer_paused(self, lat_active, CS):
+    angle = abs(CS.vdc_steering_angle)
+    if not lat_active or angle < STEER_RESUME_ANGLE or CS.vdc_speed_kph >= STEER_PAUSE_MAX_SPEED:
+      self.steer_paused = False
+    elif angle >= STEER_PAUSE_ANGLE and abs(CS.out.steeringTorque) < STEER_PAUSE_MAX_DRIVER_TORQUE:
+      self.steer_paused = True
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -44,13 +60,17 @@ class CarController(CarControllerBase):
       new_torque = int(round(apply_torque))
       apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.p)
 
-      if not CC.latActive:
+      if self.CP.flags & SubaruFlags.STEER_RATE_LIMITED:
+        self.update_steer_paused(CC.latActive, CS)
+
+      lat_active = CC.latActive and not self.steer_paused
+      if not lat_active:
         apply_torque = 0
 
       if self.CP.flags & SubaruFlags.PREGLOBAL:
         can_sends.append(subarucan.create_preglobal_steering_control(self.packer, self.frame // self.p.STEER_STEP, apply_torque, CC.latActive))
       else:
-        apply_steer_req = CC.latActive
+        apply_steer_req = lat_active
 
         if self.CP.flags & SubaruFlags.STEER_RATE_LIMITED:
           # Steering rate fault prevention

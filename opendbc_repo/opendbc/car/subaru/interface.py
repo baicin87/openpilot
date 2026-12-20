@@ -10,6 +10,11 @@ class CarInterface(CarInterfaceBase):
   CarState = CarState
   CarController = CarController
 
+  def update(self, can_packets) -> structs.CarState:
+    ret = super().update(can_packets)
+    ret.steerPaused = self.CC.steer_paused
+    return ret
+
   @staticmethod
   def _get_params(ret: structs.CarParams, candidate: CAR, fingerprint, car_fw, alpha_long, is_release, docs) -> structs.CarParams:
     ret.brand = "subaru"

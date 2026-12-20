@@ -4,6 +4,7 @@ from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
+from opendbc.car.subaru.carcontroller import STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
 from opendbc.car.subaru.values import CAR, DBC
 
@@ -61,3 +62,62 @@ class TestSubaruSteerRateLimit(unittest.TestCase):
 
   def test_slow_wheel_keeps_request(self):
     assert all(self._requests(10, 3.0))
+
+
+class TestSubaruSteerPause(unittest.TestCase):
+  LIGHT_HAND = STEER_PAUSE_MAX_DRIVER_TORQUE - 10
+  FIRM_HAND = STEER_PAUSE_MAX_DRIVER_TORQUE + 10
+
+  def setUp(self):
+    self.car = SubaruSteering()
+
+  def _paused(self, angle, **kwargs):
+    _, request, torque = self.car.step(angle, **kwargs)
+    # a request without torque, or torque without a request, would be blocked by panda or fault the EPS
+    if self.car.CI.CC.steer_paused:
+      assert not request and torque == 0
+    return self.car.CI.CC.steer_paused
+
+  def test_pause_and_resume(self):
+    for sign in (1, -1):
+      assert not self._paused(sign * (STEER_PAUSE_ANGLE - 1))
+      assert self._paused(sign * (STEER_PAUSE_ANGLE + 1))
+      assert self._paused(sign * (STEER_RESUME_ANGLE + 1))
+      assert not self._paused(sign * (STEER_RESUME_ANGLE - 1))
+      assert not self._paused(sign * (STEER_PAUSE_ANGLE - 1))
+
+  def test_firm_hand(self):
+    assert not self._paused(STEER_PAUSE_ANGLE + 50, driver_torque=self.FIRM_HAND)
+    assert self._paused(STEER_PAUSE_ANGLE + 50, driver_torque=self.LIGHT_HAND)
+    # doesn't resume on a new grip, only once the wheel is back
+    assert self._paused(STEER_PAUSE_ANGLE + 50, driver_torque=self.FIRM_HAND)
+
+  def test_only_at_low_speed(self):
+    assert not self._paused(STEER_PAUSE_ANGLE + 50, speed=STEER_PAUSE_MAX_SPEED + 1)
+    assert self._paused(STEER_PAUSE_ANGLE + 50, speed=STEER_PAUSE_MAX_SPEED - 1)
+    assert not self._paused(STEER_PAUSE_ANGLE + 50, speed=STEER_PAUSE_MAX_SPEED + 1)
+
+  def test_only_while_steering(self):
+    assert not self._paused(STEER_PAUSE_ANGLE + 50, lat_active=False)
+    assert self._paused(STEER_PAUSE_ANGLE + 50)
+    assert not self._paused(STEER_PAUSE_ANGLE + 50, lat_active=False)
+
+  def test_uses_vdc_angle(self):
+    assert not self._paused(STEER_PAUSE_ANGLE + 20, vdc_angle=STEER_PAUSE_ANGLE - 5)
+    assert self._paused(STEER_PAUSE_ANGLE - 20, vdc_angle=STEER_PAUSE_ANGLE + 5)
+
+  def test_reported_in_car_state(self):
+    self.car.step(STEER_PAUSE_ANGLE + 5)
+    CS, _, _ = self.car.step(STEER_PAUSE_ANGLE + 5)
+    assert CS.steerPaused and not CS.steerFaultTemporary
+
+  def test_torque_ramps_after_resuming(self):
+    self._paused(STEER_PAUSE_ANGLE + 5)
+    _, request, torque = self.car.step(0)
+    assert request and 0 < abs(torque) <= self.car.CI.CC.p.STEER_DELTA_UP
+
+  def test_other_platforms(self):
+    self.car = SubaruSteering(CAR.SUBARU_FORESTER)
+    assert self._paused(STEER_PAUSE_ANGLE + 50)
+    self.car = SubaruSteering(CAR.SUBARU_IMPREZA)  # no known high angle fault
+    assert not self._paused(STEER_PAUSE_ANGLE + 50)

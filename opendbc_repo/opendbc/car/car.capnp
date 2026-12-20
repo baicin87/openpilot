@@ -191,6 +191,7 @@ struct CarState {
   steeringDisengage @58 :Bool;     # more force than steeringPressed, disengages for applicable brands
   steerFaultTemporary @35 :Bool;
   steerFaultPermanent @36 :Bool;
+  steerPaused @62 :Bool;           # openpilot stopped steering on purpose to avoid a steering fault, the driver has to steer
 
   invalidLkasSetting @55 :Bool;    # stock LKAS is incorrectly configured (i.e. on or off)
   stockAeb @30 :Bool;
