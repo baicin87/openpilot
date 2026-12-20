@@ -104,6 +104,8 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     fcw @65;
     sleepWarning @106;
     curveTooFast @107;
+    steerPaused @108;
+    steerPausedHandsOff @109;
     steerSaturated @66;
     belowEngageSpeed @67;
     noGps @68;

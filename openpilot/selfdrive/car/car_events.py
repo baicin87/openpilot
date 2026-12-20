@@ -12,12 +12,16 @@ GearShifter = structs.CarState.GearShifter
 EventName = log.OnroadEvent.EventName
 NetworkLocation = structs.CarParams.NetworkLocation
 
+# while steering is paused, a free wheel reads under 30 and a hand turning it 40 or more
+SUBARU_HANDS_OFF_TORQUE = 40
+
 
 class CarEvents:
   def __init__(self, CP: structs.CarParams):
     self.CP = CP
 
     self.steering_unpressed = 0
+    self.paused_hands_off_frames = 0
     self.low_speed_alert = False
     self.no_steer_warning = False
     self.silent_steer_warning = True
@@ -79,6 +83,14 @@ class CarEvents:
         events.add(EventName.belowEngageSpeed)
       if CS.cruiseState.standstill:
         events.add(EventName.resumeRequired)
+
+    elif self.CP.brand == 'subaru':
+      hands_off = CS.steerPaused and abs(CS.steeringTorque) < SUBARU_HANDS_OFF_TORQUE
+      self.paused_hands_off_frames = self.paused_hands_off_frames + 1 if hands_off else 0
+      if self.paused_hands_off_frames > int(0.5 / DT_CTRL):
+        events.add(EventName.steerPausedHandsOff)
+      elif CS.steerPaused:
+        events.add(EventName.steerPaused)
 
     elif self.CP.brand == 'volkswagen':
       if self.CP.openpilotLongitudinalControl:

@@ -534,6 +534,23 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       Priority.LOWER, VisualAlert.steerRequired, AudibleAlert.prompt, 2.),
   },
 
+  # openpilot stopped steering on purpose, see carState.steerPaused
+  EventName.steerPaused: {
+    ET.WARNING: Alert(
+      "Steering Paused, Turn the Wheel",
+      "",
+      AlertStatus.userPrompt, AlertSize.small,
+      Priority.LOW, VisualAlert.none, AudibleAlert.none, 1.),
+  },
+
+  EventName.steerPausedHandsOff: {
+    ET.WARNING: Alert(
+      "Steering Paused, Turn the Wheel",
+      "",
+      AlertStatus.userPrompt, AlertSize.small,
+      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.prompt, 1.8),
+  },
+
   EventName.steerTempUnavailableSilent: {
     ET.WARNING: Alert(
       "Steering Assist Temporarily Unavailable",
