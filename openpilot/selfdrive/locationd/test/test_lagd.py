@@ -9,6 +9,7 @@ from openpilot.cereal import messaging, log
 from opendbc.car.structs import car
 from openpilot.selfdrive.locationd.lagd import LateralLagEstimator, retrieve_initial_lag, masked_normalized_cross_correlation, \
                                                BLOCK_NUM_NEEDED, BLOCK_SIZE, MIN_OKAY_WINDOW_SEC, VERSION, MIN_LAG, MAX_LAG
+from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.hardware import PC
 
@@ -137,6 +138,34 @@ class TestLagd(OpenpilotTestCase):
     assert np.allclose(msg.lateralDelay.lateralDelayEstimate, lag_frames * DT, atol=0.01)
     assert np.allclose(msg.lateralDelay.lateralDelayEstimateStd, 0.0, atol=0.01)
     assert msg.lateralDelay.calPerc == 100
+
+  def test_low_speed_lag(self):
+    low_speed_delay = {"lowSpeedSteerDelayBP": [kph * CV.KPH_TO_MS for kph in (20, 30, 40)], "lowSpeedSteerDelayV": [0.45, 0.38]}
+
+    def lag_at(kph, learned_lag=None, params=low_speed_delay):
+      estimator = LateralLagEstimator(car.CarParams(steerActuatorDelay=0.1, **params), DT)
+      if learned_lag is not None:
+        estimator.reset(learned_lag, BLOCK_NUM_NEEDED)
+      estimator.handle_log(0.0, "carState", car.CarState(vEgo=kph * CV.KPH_TO_MS))
+      msg = estimator.get_msg(True).lateralDelay
+      # the learned lag is cached from here, it must not pick up the low speed one
+      assert np.allclose(msg.lateralDelayEstimate, learned_lag or estimator.initial_lag)
+      return msg.lateralDelay
+
+    for kph, lag in [(0, 0.45), (20, 0.45), (25, 0.415), (30, 0.38), (35, 0.34), (40, 0.30), (60, 0.30), (130, 0.30)]:
+      assert np.allclose(lag_at(kph), lag, atol=1e-3), kph
+      assert np.allclose(lag_at(kph, params={}), 0.30)
+
+    # a higher learned lag is used at any speed, a lower one is blended in up to 40 km/h
+    for kph in (0, 20, 30, 40, 130):
+      assert np.allclose(lag_at(kph, learned_lag=0.5), 0.5)
+    for kph, lag in [(20, 0.45), (30, 0.38), (35, 0.29), (40, 0.2), (130, 0.2)]:
+      assert np.allclose(lag_at(kph, learned_lag=0.2), lag, atol=1e-3), kph
+
+    # no step at any speed, whatever was learned
+    for learned_lag in (0.2, 0.3, 0.42, 0.6):
+      lags = [lag_at(kph, learned_lag=learned_lag) for kph in np.arange(0, 60, 0.5).tolist()]
+      assert np.max(np.abs(np.diff(lags))) < 0.01
 
   @unittest.skipIf(PC, "only on device")
   def test_estimator_performance(self):

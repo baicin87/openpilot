@@ -183,6 +183,8 @@ class LateralLagEstimator:
     self.okay_window_sec = okay_window_sec
     self.min_recovery_buffer_sec = min_recovery_buffer_sec
     self.initial_lag = CP.steerActuatorDelay + 0.2
+    self.low_speed_lag_bp = list(CP.lowSpeedSteerDelayBP)
+    self.low_speed_lag_v = list(CP.lowSpeedSteerDelayV)
     self.block_size = block_size
     self.block_count = block_count
     self.min_valid_block_count = min_valid_block_count
@@ -238,6 +240,12 @@ class LateralLagEstimator:
       lateralDelay.lateralDelay = min(MAX_LAG, max(MIN_LAG, valid_mean_lag))
     else:
       lateralDelay.lateralDelay = self.initial_lag
+
+    # some cars steer later at low speed, where the lag isn't learned (see MIN_VEGO)
+    if self.low_speed_lag_v:
+      lag = lateralDelay.lateralDelay
+      low_speed_lag = float(np.interp(self.v_ego, self.low_speed_lag_bp, [*self.low_speed_lag_v, lag]))
+      lateralDelay.lateralDelay = max(lag, low_speed_lag)
 
     if not np.isnan(current_mean_lag) and not np.isnan(current_std):
       lateralDelay.lateralDelayEstimate = current_mean_lag
