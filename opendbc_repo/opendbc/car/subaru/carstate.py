@@ -16,6 +16,10 @@ class CarState(CarStateBase):
     # Steering_Torque (steering angle) is sent by the EPS at 50 Hz, independent of our steer command rate
     self.angle_rate_calulator = CanSignalRateCalculator(50)
 
+    # what the EPS itself checks to refuse steering at high angles, up to 27 deg from its own angle when parking
+    self.vdc_steering_angle = 0.
+    self.vdc_speed_kph = 0.
+
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
@@ -80,6 +84,10 @@ class CarState(CarStateBase):
 
     steer_threshold = 75 if self.CP.flags & SubaruFlags.PREGLOBAL else 80
     ret.steeringPressed = abs(ret.steeringTorque) > steer_threshold
+
+    if self.CP.flags & SubaruFlags.STEER_RATE_LIMITED:
+      self.vdc_steering_angle = cp.vl["Brake_Pressure_L_R"]["Steering_Angle"]
+      self.vdc_speed_kph = cp.vl["Brake_Pedal"]["Speed"]
 
     cp_cruise = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp
     cp_es_brake = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp_cam
