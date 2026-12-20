@@ -74,7 +74,8 @@ class DesireHelper:
             self.lane_change_state = LaneChangeState.off
             self.lane_change_direction = LaneChangeDirection.none
 
-    self.prev_one_blinker = one_blinker and lateral_active
+    # steering coming back after a fault is not a blinker press, it would start a lane change in the middle of a turn
+    self.prev_one_blinker = one_blinker and (lateral_active or carstate.steerFaultTemporary)
 
     self.desire = log.Desire.none
     if self.lane_change_state == LaneChangeState.laneChangeStarting:
