@@ -1,5 +1,4 @@
 from opendbc.car import get_safety_config, structs, uds
-from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.disable_ecu import disable_ecu
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.subaru.carcontroller import CarController
@@ -67,9 +66,6 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate == CAR.SUBARU_IMPREZA_2020:
       ret.steerActuatorDelay = 0.1
-      # total delay measured on this car at low speed, where it isn't learned
-      ret.lowSpeedSteerDelayBP = [20. * CV.KPH_TO_MS, 30. * CV.KPH_TO_MS, 40. * CV.KPH_TO_MS]
-      ret.lowSpeedSteerDelayV = [0.45, 0.38]
       # EU Impreza 2020: values learned by torqued on this car with STEER_MAX 1439 (12000 points)
       # torque_data defaults are 2.61 / 0.15, also used as substitute by the Crosstrek and Forester hybrids
       ret.lateralTuning.torque.latAccelFactor = 1.87
