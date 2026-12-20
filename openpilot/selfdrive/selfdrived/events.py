@@ -540,15 +540,16 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Steering Paused, Turn the Wheel",
       "",
       AlertStatus.userPrompt, AlertSize.small,
-      Priority.LOW, VisualAlert.none, AudibleAlert.none, 1.),
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 1.),
   },
 
+  # short, so that the alarm stops as soon as a hand is back on the wheel
   EventName.steerPausedHandsOff: {
     ET.WARNING: Alert(
       "Steering Paused, Turn the Wheel",
       "",
       AlertStatus.userPrompt, AlertSize.small,
-      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.prompt, 1.8),
+      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.warningSoft, .1),
   },
 
   EventName.steerTempUnavailableSilent: {
