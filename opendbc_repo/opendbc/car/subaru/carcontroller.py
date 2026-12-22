@@ -3,12 +3,15 @@ from collections import deque
 
 import numpy as np
 from opendbc.can import CANPacker
-from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, make_tester_present_msg
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, make_tester_present_msg, structs
 from opendbc.car.common.filter_simple import FirstOrderFilter
+from opendbc.car.common.pid import PIDController
 from opendbc.car.lateral import apply_driver_steer_torque_limits, common_fault_avoidance
-from opendbc.car.interfaces import CarControllerBase
+from opendbc.car.interfaces import ACCEL_MAX, ACCEL_MIN, CarControllerBase
 from opendbc.car.subaru import subarucan
 from opendbc.car.subaru.values import DBC, GLOBAL_ES_ADDR, LONG_TUNES, CanBus, CarControllerParams, SubaruFlags
+
+LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 # With no hand on the wheel, the EPS faults once the wheel turns about 20 deg within a second of unbroken steer request.
 # A single message without the request restarts that second.
@@ -30,6 +33,9 @@ STEER_PAUSE_MAX_DRIVER_TORQUE = 120
 PITCH_OFFSET = 0.02  # rad
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
 
+LONG_STEP = 5  # frames between longitudinal commands, 20 Hz like EyeSight
+ACCEL_PID_UNWIND = 0.03 * DT_CTRL * LONG_STEP  # m/s^2 per command, same rate as toyota
+
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -46,6 +52,13 @@ class CarController(CarControllerBase):
 
     self.long_tune = LONG_TUNES.get(CP.carFingerprint)
     self.pitch = FirstOrderFilter(PITCH_OFFSET, 0.5, DT_CTRL)
+    self.a_ego = FirstOrderFilter(0., 0.25, DT_CTRL * LONG_STEP)
+    # same gains as toyota TSS2
+    self.long_pid = PIDController(0., ([2., 5.], [0.5, 0.25]), k_f=1., pos_limit=ACCEL_MAX, neg_limit=ACCEL_MIN,
+                                  rate=1 / (DT_CTRL * LONG_STEP))
+    self.cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
+    self.cruise_rpm = CarControllerParams.RPM_MIN
+    self.cruise_brake = CarControllerParams.BRAKE_MIN
 
   def update_steer_paused(self, lat_active, CS):
     angle = abs(CS.vdc_steering_angle)
@@ -58,6 +71,25 @@ class CarController(CarControllerBase):
     hold = np.interp(v_ego, self.long_tune.speed_bp, self.long_tune.throttle_hold)
     gain = np.interp(v_ego, self.long_tune.speed_bp, self.long_tune.throttle_gain)
     return max(hold + gain * accel, CarControllerParams.THROTTLE_INACTIVE)
+
+  def correct_accel(self, accel, state, CS):
+    """Add what the car has been missing from the requested acceleration, like toyota/carcontroller.py."""
+    # compare with where the acceleration is heading: the car answers late, and would overshoot
+    a_ego_prev = self.a_ego.x
+    self.a_ego.update(CS.out.aEgo)
+    j_ego = (self.a_ego.x - a_ego_prev) / (DT_CTRL * LONG_STEP)
+    error = accel - (CS.out.aEgo + j_ego * float(np.interp(CS.out.vEgo, [2., 5.], [0.25, 0.5])))
+
+    if state != LongCtrlState.pid:
+      self.long_pid.reset()
+      return accel
+
+    # slowly forget large temporary errors
+    self.long_pid.i -= ACCEL_PID_UNWIND * float(np.sign(self.long_pid.i))
+    # don't ask for more of what is already at its limit
+    at_limit = (error > 0 and self.cruise_throttle >= CarControllerParams.THROTTLE_MAX) or \
+               (error < 0 and self.cruise_brake >= CarControllerParams.BRAKE_MAX)
+    return float(self.long_pid.update(error, speed=CS.out.vEgo, feedforward=accel, freeze_integrator=at_limit or CS.out.standstill))
 
   def compute_net_accel(self, accel):
     """What the engine and brakes have to provide: the request plus what gravity takes away on this slope."""
@@ -110,20 +142,24 @@ class CarController(CarControllerBase):
     if len(CC.orientationNED) == 3:
       self.pitch.update(CC.orientationNED[1])
 
-    if CC.longActive:
-      net_accel = self.compute_net_accel(actuators.accel)
-      apply_throttle = int(round(self.compute_throttle(net_accel, CS.out.vEgo)))
-      apply_rpm = int(round(np.interp(actuators.accel, CarControllerParams.RPM_LOOKUP_BP, CarControllerParams.RPM_LOOKUP_V)))
-      apply_brake = int(round(np.interp(actuators.accel, CarControllerParams.BRAKE_LOOKUP_BP, CarControllerParams.BRAKE_LOOKUP_V)))
+    if self.CP.openpilotLongitudinalControl and self.frame % LONG_STEP == 0:
+      if CC.longActive:
+        accel = self.correct_accel(actuators.accel, actuators.longControlState, CS)
+        net_accel = self.compute_net_accel(accel)
+        apply_throttle = int(round(self.compute_throttle(net_accel, CS.out.vEgo)))
+        apply_rpm = int(round(np.interp(actuators.accel, CarControllerParams.RPM_LOOKUP_BP, CarControllerParams.RPM_LOOKUP_V)))
+        apply_brake = int(round(np.interp(accel, CarControllerParams.BRAKE_LOOKUP_BP, CarControllerParams.BRAKE_LOOKUP_V)))
 
-      # limit min and max values
-      cruise_throttle = np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, CarControllerParams.THROTTLE_MAX)
-      cruise_rpm = np.clip(apply_rpm, CarControllerParams.RPM_MIN, CarControllerParams.RPM_MAX)
-      cruise_brake = np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX)
-    else:
-      cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
-      cruise_rpm = CarControllerParams.RPM_MIN
-      cruise_brake = CarControllerParams.BRAKE_MIN
+        # limit min and max values
+        self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, CarControllerParams.THROTTLE_MAX))
+        self.cruise_rpm = int(np.clip(apply_rpm, CarControllerParams.RPM_MIN, CarControllerParams.RPM_MAX))
+        self.cruise_brake = int(np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX))
+      else:
+        self.long_pid.reset()
+        self.a_ego.x = CS.out.aEgo
+        self.cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
+        self.cruise_rpm = CarControllerParams.RPM_MIN
+        self.cruise_brake = CarControllerParams.BRAKE_MIN
 
     # *** alerts and pcm cancel ***
     if self.CP.flags & SubaruFlags.PREGLOBAL:
@@ -158,15 +194,15 @@ class CarController(CarControllerBase):
           can_sends.append(subarucan.create_es_infotainment(self.packer, self.frame // 10, CS.es_infotainment_msg, hud_control.visualAlert))
 
       if self.CP.openpilotLongitudinalControl:
-        if self.frame % 5 == 0:
-          can_sends.append(subarucan.create_es_status(self.packer, self.frame // 5, CS.es_status_msg,
-                                                      self.CP.openpilotLongitudinalControl, CC.longActive, cruise_rpm))
+        if self.frame % LONG_STEP == 0:
+          can_sends.append(subarucan.create_es_status(self.packer, self.frame // LONG_STEP, CS.es_status_msg,
+                                                      self.CP.openpilotLongitudinalControl, CC.longActive, self.cruise_rpm))
 
-          can_sends.append(subarucan.create_es_brake(self.packer, self.frame // 5, CS.es_brake_msg,
-                                                     self.CP.openpilotLongitudinalControl, CC.longActive, cruise_brake))
+          can_sends.append(subarucan.create_es_brake(self.packer, self.frame // LONG_STEP, CS.es_brake_msg,
+                                                     self.CP.openpilotLongitudinalControl, CC.longActive, self.cruise_brake))
 
-          can_sends.append(subarucan.create_es_distance(self.packer, self.frame // 5, CS.es_distance_msg, 0, pcm_cancel_cmd,
-                                                        self.CP.openpilotLongitudinalControl, cruise_brake > 0, cruise_throttle))
+          can_sends.append(subarucan.create_es_distance(self.packer, self.frame // LONG_STEP, CS.es_distance_msg, 0, pcm_cancel_cmd,
+                                                        self.CP.openpilotLongitudinalControl, self.cruise_brake > 0, self.cruise_throttle))
       else:
         if pcm_cancel_cmd:
           if not (self.CP.flags & SubaruFlags.HYBRID):

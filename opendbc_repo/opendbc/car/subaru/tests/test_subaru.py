@@ -188,3 +188,20 @@ class TestSubaruLong(unittest.TestCase):
     gain = np.interp(15., self.tune.speed_bp, self.tune.throttle_gain)
     self.assertAlmostEqual(uphill - flat, gain * 0.03 * ACCELERATION_DUE_TO_GRAVITY, delta=3)
     self.assertAlmostEqual(flat - downhill, gain * 0.01 * ACCELERATION_DUE_TO_GRAVITY, delta=3)
+
+  def test_corrects_missing_acceleration(self):
+    first = self.car.step(0.5, a_ego=0.2).throttle
+    assert self.car.step(0.5, a_ego=0.2, seconds=2).throttle > first
+    first = self.car.step(0.5, a_ego=0.8).throttle
+    assert self.car.step(0.5, a_ego=0.8, seconds=4).throttle < first
+
+  def test_correction_stops_at_the_throttle_limit(self):
+    self.car.step(1.5, v_ego=25., a_ego=0.3, seconds=20)
+    assert self.car.CI.CC.long_pid.i < 0.1
+
+  def test_correction_resets(self):
+    for kwargs in ({"long_active": False}, {"state": LongCtrlState.stopping}):
+      self.car.step(0.5, a_ego=0., seconds=2)
+      assert self.car.CI.CC.long_pid.i > 0.1
+      self.car.step(0., **kwargs)
+      assert self.car.CI.CC.long_pid.i == 0

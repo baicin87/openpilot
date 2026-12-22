@@ -104,6 +104,7 @@ class CarInterface(CarInterfaceBase):
 
     if ret.openpilotLongitudinalControl:
       ret.safetyConfigs[0].safetyParam |= SubaruSafetyFlags.LONG.value
+      ret.longitudinalActuatorDelay = 0.6  # from EyeSight's command to the car's acceleration, gas and brakes alike
 
     return ret
 
