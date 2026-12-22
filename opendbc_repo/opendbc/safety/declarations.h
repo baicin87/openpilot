@@ -388,6 +388,7 @@ typedef struct {
   int toyota_dbc_eps_torque_factor;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
 
   bool volkswagen_longitudinal;
+  bool subaru_longitudinal;
   bool volkswagen_meb_alt_crc;
 } SafetySetup;
 
