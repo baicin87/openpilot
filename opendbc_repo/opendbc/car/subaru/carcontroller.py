@@ -111,6 +111,11 @@ class CarController(CarControllerBase):
     accel_due_to_pitch = math.sin(self.pitch.x - PITCH_OFFSET) * ACCELERATION_DUE_TO_GRAVITY
     return accel + float(np.clip(accel_due_to_pitch, -MAX_PITCH_COMPENSATION, MAX_PITCH_COMPENSATION))
 
+  def compute_rpm(self, throttle, v_ego):
+    tune = self.long_tune
+    throttle = max(throttle, CarControllerParams.THROTTLE_INACTIVE)  # EyeSight doesn't lower it any further when braking
+    return max(tune.rpm_offset + tune.rpm_per_speed * v_ego + tune.rpm_per_throttle * throttle, tune.rpm_idle)
+
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
     hud_control = CC.hudControl
@@ -165,11 +170,11 @@ class CarController(CarControllerBase):
           net_accel = min(net_accel, accel)  # an uphill doesn't take brake away from a stopped car
         self.update_braking(net_accel)
         apply_throttle = int(round(self.compute_throttle(net_accel, CS.out.vEgo)))
-        apply_rpm = int(round(np.interp(actuators.accel, CarControllerParams.RPM_LOOKUP_BP, CarControllerParams.RPM_LOOKUP_V)))
         apply_brake = int(round(np.interp(net_accel, self.long_tune.brake_bp, self.long_tune.brake))) if self.braking else 0
 
         # limit min and max values
         self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, CarControllerParams.THROTTLE_MAX))
+        apply_rpm = int(round(self.compute_rpm(self.cruise_throttle, CS.out.vEgo)))
         self.cruise_rpm = int(np.clip(apply_rpm, CarControllerParams.RPM_MIN, CarControllerParams.RPM_MAX))
         self.cruise_brake = int(np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX))
       else:

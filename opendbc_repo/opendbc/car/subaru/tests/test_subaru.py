@@ -231,3 +231,8 @@ class TestSubaruLong(unittest.TestCase):
   def test_stopped_uphill_keeps_the_brake(self):
     flat = self.car.step(-2., 0., 0., state=LongCtrlState.stopping).brake
     assert self.car.step(-2., 0., 0., pitch=0.1, state=LongCtrlState.stopping, seconds=5).brake == flat
+
+  def test_rpm(self):
+    cruise, accelerating, braking = self.car.engage(0.), self.car.engage(0.8), self.car.engage(-1.)
+    assert self.tune.rpm_idle <= braking.rpm < cruise.rpm < accelerating.rpm < CarControllerParams.RPM_MAX
+    assert self.car.step(-2., 0., 0.).rpm == self.tune.rpm_idle

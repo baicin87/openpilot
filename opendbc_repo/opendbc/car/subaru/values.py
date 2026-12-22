@@ -46,11 +46,6 @@ class CarControllerParams:
   RPM_MIN = 0
   RPM_MAX = 3600
 
-  RPM_INACTIVE = 600             # a good base rpm for zero acceleration
-
-  RPM_LOOKUP_BP = [0, 2]
-  RPM_LOOKUP_V = [RPM_INACTIVE, RPM_MAX]
-
 
 class SubaruSafetyFlags(IntFlag):
   GEN2 = 1
@@ -287,6 +282,10 @@ class LongTune:
   throttle_gain: list[float]  # throttle per m/s^2 on top of it
   brake_bp: list[float]       # m/s^2, with the throttle closed
   brake: list[int]
+  rpm_idle: float             # lowest value EyeSight asks for
+  rpm_offset: float
+  rpm_per_speed: float        # per m/s
+  rpm_per_throttle: float
 
 
 # Cars with openpilot longitudinal. Each engine needs its own tune
@@ -299,6 +298,7 @@ LONG_TUNES = {
     # few samples under -2 m/s^2, none under -3.5
     brake_bp=[-4.5, -3.5, -2., -1., -0.4],
     brake=[600, 450, 240, 90, 0],
+    rpm_idle=1040, rpm_offset=-440, rpm_per_speed=23.3, rpm_per_throttle=0.638,
   ),
 }
 
