@@ -51,9 +51,6 @@ class CarControllerParams:
   RPM_LOOKUP_BP = [0, 2]
   RPM_LOOKUP_V = [RPM_INACTIVE, RPM_MAX]
 
-  BRAKE_LOOKUP_BP = [-3.5, 0]
-  BRAKE_LOOKUP_V = [BRAKE_MAX, BRAKE_MIN]
-
 
 class SubaruSafetyFlags(IntFlag):
   GEN2 = 1
@@ -288,6 +285,8 @@ class LongTune:
   speed_bp: list[float]       # m/s
   throttle_hold: list[float]  # throttle that holds the speed on a flat road
   throttle_gain: list[float]  # throttle per m/s^2 on top of it
+  brake_bp: list[float]       # m/s^2, with the throttle closed
+  brake: list[int]
 
 
 # Cars with openpilot longitudinal. Each engine needs its own tune
@@ -297,6 +296,9 @@ LONG_TUNES = {
     speed_bp=[2.8, 5.6, 9.7, 13.9, 18.1, 22.2, 26.4],  # 10 to 95 km/h
     throttle_hold=[2015, 2057, 2095, 2234, 2398, 2455, 2457],
     throttle_gain=[339, 678, 1005, 1214, 1301, 1403, 1491],
+    # few samples under -2 m/s^2, none under -3.5
+    brake_bp=[-4.5, -3.5, -2., -1., -0.4],
+    brake=[600, 450, 240, 90, 0],
   ),
 }
 

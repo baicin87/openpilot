@@ -33,6 +33,11 @@ STEER_PAUSE_MAX_DRIVER_TORQUE = 120
 PITCH_OFFSET = 0.02  # rad
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
 
+# EyeSight closes the throttle completely and starts braking around -0.4 m/s^2, slope included.
+# Two thresholds, so that a request in between doesn't make the brakes and their lights flicker.
+BRAKE_ON_ACCEL = -0.4  # m/s^2
+BRAKE_OFF_ACCEL = -0.25  # m/s^2
+
 LONG_STEP = 5  # frames between longitudinal commands, 20 Hz like EyeSight
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * LONG_STEP  # m/s^2 per command, same rate as toyota
 
@@ -56,6 +61,7 @@ class CarController(CarControllerBase):
     # same gains as toyota TSS2
     self.long_pid = PIDController(0., ([2., 5.], [0.5, 0.25]), k_f=1., pos_limit=ACCEL_MAX, neg_limit=ACCEL_MIN,
                                   rate=1 / (DT_CTRL * LONG_STEP))
+    self.braking = False
     self.cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
     self.cruise_rpm = CarControllerParams.RPM_MIN
     self.cruise_brake = CarControllerParams.BRAKE_MIN
@@ -67,7 +73,16 @@ class CarController(CarControllerBase):
     elif angle >= STEER_PAUSE_ANGLE and abs(CS.out.steeringTorque) < STEER_PAUSE_MAX_DRIVER_TORQUE:
       self.steer_paused = True
 
+  def update_braking(self, net_accel):
+    if net_accel < BRAKE_ON_ACCEL:
+      self.braking = True
+    elif net_accel > BRAKE_OFF_ACCEL:
+      self.braking = False
+
   def compute_throttle(self, accel, v_ego):
+    if self.braking:
+      return CarControllerParams.THROTTLE_ENGINE_BRAKE
+
     hold = np.interp(v_ego, self.long_tune.speed_bp, self.long_tune.throttle_hold)
     gain = np.interp(v_ego, self.long_tune.speed_bp, self.long_tune.throttle_gain)
     return max(hold + gain * accel, CarControllerParams.THROTTLE_INACTIVE)
@@ -146,9 +161,12 @@ class CarController(CarControllerBase):
       if CC.longActive:
         accel = self.correct_accel(actuators.accel, actuators.longControlState, CS)
         net_accel = self.compute_net_accel(accel)
+        if actuators.longControlState == LongCtrlState.stopping:
+          net_accel = min(net_accel, accel)  # an uphill doesn't take brake away from a stopped car
+        self.update_braking(net_accel)
         apply_throttle = int(round(self.compute_throttle(net_accel, CS.out.vEgo)))
         apply_rpm = int(round(np.interp(actuators.accel, CarControllerParams.RPM_LOOKUP_BP, CarControllerParams.RPM_LOOKUP_V)))
-        apply_brake = int(round(np.interp(accel, CarControllerParams.BRAKE_LOOKUP_BP, CarControllerParams.BRAKE_LOOKUP_V)))
+        apply_brake = int(round(np.interp(net_accel, self.long_tune.brake_bp, self.long_tune.brake))) if self.braking else 0
 
         # limit min and max values
         self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, CarControllerParams.THROTTLE_MAX))
@@ -157,6 +175,7 @@ class CarController(CarControllerBase):
       else:
         self.long_pid.reset()
         self.a_ego.x = CS.out.aEgo
+        self.braking = False
         self.cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
         self.cruise_rpm = CarControllerParams.RPM_MIN
         self.cruise_brake = CarControllerParams.BRAKE_MIN

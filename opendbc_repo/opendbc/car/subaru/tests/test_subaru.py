@@ -7,7 +7,8 @@ from opendbc.can import CANPacker
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
-from opendbc.car.subaru.carcontroller import PITCH_OFFSET, STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
+from opendbc.car.subaru.carcontroller import BRAKE_OFF_ACCEL, BRAKE_ON_ACCEL, PITCH_OFFSET, \
+                                              STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
 from opendbc.car.subaru.values import CAR, DBC, LONG_TUNES, CarControllerParams
 
@@ -205,3 +206,28 @@ class TestSubaruLong(unittest.TestCase):
       assert self.car.CI.CC.long_pid.i > 0.1
       self.car.step(0., **kwargs)
       assert self.car.CI.CC.long_pid.i == 0
+
+  def test_never_gas_and_brake_together(self):
+    for v in (0.5, 5., 15., 25.):
+      for accel in np.arange(-3.5, 2., 0.05):
+        out = self.car.step(float(accel), v)
+        assert out.brake == 0 or out.throttle == CarControllerParams.THROTTLE_ENGINE_BRAKE
+
+  def test_brake_follows_the_tune(self):
+    for accel, brake in zip(self.tune.brake_bp[1:-1], self.tune.brake[1:-1], strict=True):
+      self.assertAlmostEqual(self.car.engage(accel).brake, brake, delta=1)
+
+  def test_brake_does_not_flicker(self):
+    between = (BRAKE_ON_ACCEL + BRAKE_OFF_ACCEL) / 2
+    assert self.car.step(between).throttle >= CarControllerParams.THROTTLE_INACTIVE
+    self.car.step(BRAKE_ON_ACCEL - 0.1)
+    assert self.car.step(between).throttle == CarControllerParams.THROTTLE_ENGINE_BRAKE
+    assert self.car.step(BRAKE_OFF_ACCEL + 0.05).throttle >= CarControllerParams.THROTTLE_INACTIVE
+
+  def test_downhill_brakes_more(self):
+    flat = self.car.engage(-1.).brake
+    assert self.car.step(-1., pitch=-0.05, seconds=5).brake > flat
+
+  def test_stopped_uphill_keeps_the_brake(self):
+    flat = self.car.step(-2., 0., 0., state=LongCtrlState.stopping).brake
+    assert self.car.step(-2., 0., 0., pitch=0.1, state=LongCtrlState.stopping, seconds=5).brake == flat
