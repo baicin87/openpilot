@@ -284,6 +284,8 @@ class LongTune:
   throttle_gain: list[float]  # throttle per m/s^2 on top of it
   brake_bp: list[float]       # m/s^2, with the throttle closed
   brake: list[int]
+  creep_speed_bp: list[float]  # m/s
+  creep_accel: list[float]    # m/s^2 that braking has to overcome on top of the request at a crawl
   rpm_idle: float             # lowest value EyeSight asks for
   rpm_offset: float
   rpm_per_speed: float        # per m/s
@@ -300,6 +302,8 @@ LONG_TUNES = {
     # few samples under -2 m/s^2, none under -3.5
     brake_bp=[-4.5, -3.5, -2., -1., -0.4],
     brake=[600, 450, 240, 90, 0],
+    creep_speed_bp=[0.4, 0.8, 1.4, 2., 3.],  # up to 11 km/h
+    creep_accel=[0.8, 0.7, 0.5, 0.3, 0.],
     rpm_idle=1040, rpm_offset=-440, rpm_per_speed=23.3, rpm_per_throttle=0.638,
   ),
 }

@@ -38,6 +38,12 @@ MAX_PITCH_COMPENSATION = 1.5  # m/s^2
 BRAKE_ON_ACCEL = -0.4  # m/s^2
 BRAKE_OFF_ACCEL = -0.25  # m/s^2
 
+# At a crawl the transmission pushes the car forward, so gentle requests need more brake than the tune's table.
+# Not when openpilot asks to go. Again two thresholds, an undecided request must not release the brakes.
+CREEP_BRAKE_ACCEL = [-1.4, -0.5]  # m/s^2, stronger requests stop the car without it
+CREEP_BRAKE_ON_ACCEL = [-0.2, 0.]  # m/s^2
+CREEP_BRAKE_OFF_ACCEL = [0.1, 0.3]  # m/s^2
+
 THROTTLE_MAX_SPEED_MARGIN = 0.2  # m/s, panda reads up to 0.08 less than vEgo in the logs
 
 LONG_STEP = 5  # frames between longitudinal commands, 20 Hz like EyeSight
@@ -75,6 +81,12 @@ class CarController(CarControllerBase):
     elif angle >= STEER_PAUSE_ANGLE and abs(CS.out.steeringTorque) < STEER_PAUSE_MAX_DRIVER_TORQUE:
       self.steer_paused = True
 
+  def compute_creep_compensation(self, accel, v_ego):
+    """What the brakes have to overcome on top of the request at a crawl, like ford/carcontroller.py."""
+    creep_accel = np.interp(v_ego, self.long_tune.creep_speed_bp, self.long_tune.creep_accel)
+    release = CREEP_BRAKE_OFF_ACCEL if self.braking else CREEP_BRAKE_ON_ACCEL
+    return float(creep_accel * np.interp(accel, CREEP_BRAKE_ACCEL + release, [0., 1., 1., 0.]))
+
   def update_braking(self, net_accel):
     if net_accel < BRAKE_ON_ACCEL:
       self.braking = True
@@ -98,8 +110,10 @@ class CarController(CarControllerBase):
     error = accel - (CS.out.aEgo + j_ego * float(np.interp(CS.out.vEgo, [2., 5.], [0.25, 0.5])))
 
     if state != LongCtrlState.pid:
-      self.long_pid.reset()
-      return accel
+      # a car that isn't stopped yet still needs the brake added so far
+      if CS.out.standstill:
+        self.long_pid.reset()
+      return accel + min(self.long_pid.i, 0.)
 
     # slowly forget large temporary errors
     self.long_pid.i -= ACCEL_PID_UNWIND * float(np.sign(self.long_pid.i))
@@ -174,6 +188,7 @@ class CarController(CarControllerBase):
         net_accel = self.compute_net_accel(accel)
         if actuators.longControlState == LongCtrlState.stopping:
           net_accel = min(net_accel, accel)  # an uphill doesn't take brake away from a stopped car
+        net_accel -= self.compute_creep_compensation(actuators.accel, CS.out.vEgo)
         self.update_braking(net_accel)
         apply_throttle = int(round(self.compute_throttle(net_accel, CS.out.vEgo)))
         apply_brake = int(round(np.interp(net_accel, self.long_tune.brake_bp, self.long_tune.brake))) if self.braking else 0

@@ -204,7 +204,7 @@ class TestSubaruLong(unittest.TestCase):
     assert self.car.CI.CC.long_pid.i < 0.1
 
   def test_correction_resets(self):
-    for kwargs in ({"long_active": False}, {"state": LongCtrlState.stopping}):
+    for kwargs in ({"long_active": False}, {"state": LongCtrlState.stopping, "v_ego": 0.}):
       self.car.step(0.5, a_ego=0., seconds=2)
       assert self.car.CI.CC.long_pid.i > 0.1
       self.car.step(0., **kwargs)
@@ -234,6 +234,37 @@ class TestSubaruLong(unittest.TestCase):
   def test_stopped_uphill_keeps_the_brake(self):
     flat = self.car.step(-2., 0., 0., state=LongCtrlState.stopping).brake
     assert self.car.step(-2., 0., 0., pitch=0.1, state=LongCtrlState.stopping, seconds=5).brake == flat
+
+  def test_creep_brake(self):
+    for v in self.tune.creep_speed_bp[:-1]:
+      # EyeSight never releases the brakes before the car has stopped
+      brakes = [self.car.engage(accel, v).brake for accel in (-0.2, -0.3, -0.5)]
+      assert 0 < brakes[0] < brakes[1] < brakes[2] < 150
+      # an undecided request keeps them, a request to go releases them with the next command
+      assert self.car.step(0.05, v).brake > 0 or v > 1.
+      assert self.car.step(0.4, v).brake == 0
+      assert self.car.step(0.4, v).throttle > CarControllerParams.THROTTLE_INACTIVE
+      # and they don't come back until it asks to slow down again
+      assert self.car.step(0.05, v).brake == 0
+
+  def test_creep_brake_only_at_a_crawl(self):
+    for v in (self.tune.creep_speed_bp[-1], 5., 15.):
+      assert self.car.engage(-0.3, v).brake == 0
+    for accel in (-1.4, -2.):
+      self.assertAlmostEqual(self.car.engage(accel, 0.5).brake, self.car.engage(accel, 15.).brake, delta=1)
+
+  def test_more_deceleration_never_brakes_less(self):
+    for v in (0.2, 1., 2.):
+      brakes = [self.car.engage(float(accel), v).brake for accel in np.arange(0.5, -3.5, -0.05)]
+      assert all(np.diff(brakes) >= 0)
+
+  def test_stopping_keeps_the_added_brake(self):
+    self.car.step(-0.3, 0.5, a_ego=0.2, seconds=2)
+    added = self.car.CI.CC.long_pid.i
+    assert added < -0.1
+    before = self.car.step(-0.3, 0.5, a_ego=0.2).brake
+    assert self.car.step(-0.35, 0.25, a_ego=0., state=LongCtrlState.stopping).brake > before / 2
+    assert self.car.CI.CC.long_pid.i < -0.1
 
   def test_rpm(self):
     cruise, accelerating, braking = self.car.engage(0.), self.car.engage(0.8), self.car.engage(-1.)
