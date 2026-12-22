@@ -20,6 +20,8 @@ class CarState(CarStateBase):
     self.vdc_steering_angle = 0.
     self.vdc_speed_kph = 0.
 
+    self.brake_lights = False
+
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
     cp_cam = can_parsers[Bus.cam]
@@ -33,6 +35,8 @@ class CarState(CarStateBase):
     else:
       cp_brakes = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp
       ret.brakePressed = cp_brakes.vl["Brake_Status"]["Brake"] == 1
+      if self.CP.openpilotLongitudinalControl:
+        self.brake_lights = cp_brakes.vl["Brake_Pedal"]["Brake_Lights"] == 1
 
     cp_es_distance = cp_alt if self.CP.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID) else cp_cam
     if not (self.CP.flags & SubaruFlags.HYBRID):

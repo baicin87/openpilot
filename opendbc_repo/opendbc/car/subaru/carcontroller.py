@@ -73,6 +73,7 @@ class CarController(CarControllerBase):
     self.cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
     self.cruise_rpm = CarControllerParams.RPM_MIN
     self.cruise_brake = CarControllerParams.BRAKE_MIN
+    self.brake_lights = False
 
   def update_steer_paused(self, lat_active, CS):
     angle = abs(CS.vdc_steering_angle)
@@ -206,6 +207,9 @@ class CarController(CarControllerBase):
         self.cruise_rpm = CarControllerParams.RPM_MIN
         self.cruise_brake = CarControllerParams.BRAKE_MIN
 
+      lights_threshold = CarControllerParams.BRAKE_LIGHTS_OFF if self.brake_lights else CarControllerParams.BRAKE_LIGHTS_ON
+      self.brake_lights = self.cruise_brake >= lights_threshold
+
     # *** alerts and pcm cancel ***
     if self.CP.flags & SubaruFlags.PREGLOBAL:
       if self.frame % 5 == 0:
@@ -229,7 +233,7 @@ class CarController(CarControllerBase):
     else:
       if self.frame % 10 == 0:
         can_sends.append(subarucan.create_es_dashstatus(self.packer, self.frame // 10, CS.es_dashstatus_msg, CC.enabled,
-                                                        self.CP.openpilotLongitudinalControl, CC.longActive, hud_control.leadVisible))
+                                                        self.CP.openpilotLongitudinalControl, CC.longActive, hud_control.leadVisible, CS.brake_lights))
 
         can_sends.append(subarucan.create_es_lkas_state(self.packer, self.frame // 10, CS.es_lkas_state_msg, CC.enabled, hud_control.visualAlert,
                                                         hud_control.leftLaneVisible, hud_control.rightLaneVisible,
@@ -244,7 +248,7 @@ class CarController(CarControllerBase):
                                                       self.CP.openpilotLongitudinalControl, CC.longActive, self.cruise_rpm))
 
           can_sends.append(subarucan.create_es_brake(self.packer, self.frame // LONG_STEP, CS.es_brake_msg,
-                                                     self.CP.openpilotLongitudinalControl, CC.longActive, self.cruise_brake))
+                                                     self.CP.openpilotLongitudinalControl, CC.longActive, self.cruise_brake, self.brake_lights))
 
           can_sends.append(subarucan.create_es_distance(self.packer, self.frame // LONG_STEP, CS.es_distance_msg, 0, pcm_cancel_cmd,
                                                         self.CP.openpilotLongitudinalControl, self.cruise_brake > 0, self.cruise_throttle))

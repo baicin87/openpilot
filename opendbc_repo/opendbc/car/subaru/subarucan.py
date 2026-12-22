@@ -131,7 +131,7 @@ def create_es_lkas_state(packer, frame, es_lkas_state_msg, enabled, visual_alert
   return packer.make_can_msg("ES_LKAS_State", CanBus.main, values)
 
 
-def create_es_dashstatus(packer, frame, dashstatus_msg, enabled, long_enabled, long_active, lead_visible):
+def create_es_dashstatus(packer, frame, dashstatus_msg, enabled, long_enabled, long_active, lead_visible, brake_lights):
   values = {s: dashstatus_msg[s] for s in [
     "CHECKSUM",
     "PCB_Off",
@@ -169,6 +169,7 @@ def create_es_dashstatus(packer, frame, dashstatus_msg, enabled, long_enabled, l
     values["Cruise_Activated_Dash"] = enabled
     values["Cruise_Disengaged_Dash"] = 0
     values["Car_Follow"] = int(lead_visible)
+    values["Brake_Lights"] = brake_lights  # the camera doesn't know when openpilot brakes
 
     values["PCB_Off"] = 1 # AEB is not preserved, so show the PCB_Off on dash
     values["LDW_Off"] = 0
@@ -181,7 +182,7 @@ def create_es_dashstatus(packer, frame, dashstatus_msg, enabled, long_enabled, l
   return packer.make_can_msg("ES_DashStatus", CanBus.main, values)
 
 
-def create_es_brake(packer, frame, es_brake_msg, long_enabled, long_active, brake_value):
+def create_es_brake(packer, frame, es_brake_msg, long_enabled, long_active, brake_value, brake_lights):
   values = {s: es_brake_msg[s] for s in [
     "CHECKSUM",
     "Signal1",
@@ -203,7 +204,7 @@ def create_es_brake(packer, frame, es_brake_msg, long_enabled, long_active, brak
     values["Brake_Pressure"] = brake_value
 
     values["Cruise_Brake_Active"] = brake_value > 0
-    values["Cruise_Brake_Lights"] = brake_value >= 70
+    values["Cruise_Brake_Lights"] = brake_lights
 
   return packer.make_can_msg("ES_Brake", CanBus.main, values)
 

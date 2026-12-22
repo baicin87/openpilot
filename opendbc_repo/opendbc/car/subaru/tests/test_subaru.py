@@ -150,6 +150,10 @@ class SubaruLong:
       self.t += round(DT_CTRL * 1e9)
       for addr, dat, _ in self.CI.apply(CC.as_reader(), self.t)[1]:
         values[addr] = int.from_bytes(dat[2:4], "little")
+        if addr == 0x220:
+          self.brake_lights = bool(dat[4] & 0x10)
+        elif addr == 0x321:
+          self.dash_brake_lights = bool(dat[6] & 0x08)
     return SimpleNamespace(throttle=values[0x221] & 0x1fff, rpm=values[0x222] & 0x1fff, brake=values[0x220])
 
   def engage(self, accel, v_ego=15.):
@@ -265,6 +269,35 @@ class TestSubaruLong(unittest.TestCase):
     before = self.car.step(-0.3, 0.5, a_ego=0.2).brake
     assert self.car.step(-0.35, 0.25, a_ego=0., state=LongCtrlState.stopping).brake > before / 2
     assert self.car.CI.CC.long_pid.i < -0.1
+
+  def test_brake_lights(self):
+    def lights(brake):
+      accel = float(np.interp(brake, self.tune.brake[::-1], self.tune.brake_bp[::-1]))
+      self.car.CI.CC.long_pid.reset()
+      self.car.CI.CC.a_ego.x = accel  # the car already does what is asked: no correction
+      self.assertAlmostEqual(self.car.step(accel).brake, brake, delta=1)
+      return self.car.brake_lights
+
+    on, off = CarControllerParams.BRAKE_LIGHTS_ON, CarControllerParams.BRAKE_LIGHTS_OFF
+    assert not lights(on - 3)
+    assert lights(on + 3)
+    assert lights(off + 3)
+    assert not lights(off - 3)
+    assert not lights(on - 3)
+    assert lights(300)
+    self.car.step(-2., long_active=False)
+    assert not self.car.brake_lights
+
+  def test_dash_shows_the_real_brake_lights(self):
+    # whoever brakes, openpilot or the driver
+    packer = CANPacker(DBC[self.car.CP.carFingerprint][Bus.pt])
+    for long_active in (True, False):
+      for on in (True, False):
+        for _ in range(2):  # the parser drops the first message
+          self.car.t += round(DT_CTRL * 1e9)
+          self.car.CI.update([(self.car.t, [CanData(*packer.make_can_msg("Brake_Pedal", 0, {"Brake_Lights": on}))])])
+        self.car.step(0., long_active=long_active, seconds=0.1)
+        assert self.car.dash_brake_lights == on
 
   def test_rpm(self):
     cruise, accelerating, braking = self.car.engage(0.), self.car.engage(0.8), self.car.engage(-1.)
