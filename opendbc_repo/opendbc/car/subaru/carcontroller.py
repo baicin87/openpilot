@@ -1,8 +1,10 @@
+import math
 from collections import deque
 
 import numpy as np
 from opendbc.can import CANPacker
-from opendbc.car import Bus, DT_CTRL, make_tester_present_msg
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, make_tester_present_msg
+from opendbc.car.common.filter_simple import FirstOrderFilter
 from opendbc.car.lateral import apply_driver_steer_torque_limits, common_fault_avoidance
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.subaru import subarucan
@@ -23,6 +25,11 @@ STEER_RESUME_ANGLE = 84  # deg
 STEER_PAUSE_MAX_SPEED = 50  # km/h
 STEER_PAUSE_MAX_DRIVER_TORQUE = 120
 
+# openpilot's pitch reads this much more than the road's slope from GPS altitude, after calibration.
+# Measured on this car (0.015 to 0.025 over 5 drives), check it again if the device is remounted.
+PITCH_OFFSET = 0.02  # rad
+MAX_PITCH_COMPENSATION = 1.5  # m/s^2
+
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -38,6 +45,7 @@ class CarController(CarControllerBase):
     self.packer = CANPacker(DBC[CP.carFingerprint][Bus.pt])
 
     self.long_tune = LONG_TUNES.get(CP.carFingerprint)
+    self.pitch = FirstOrderFilter(PITCH_OFFSET, 0.5, DT_CTRL)
 
   def update_steer_paused(self, lat_active, CS):
     angle = abs(CS.vdc_steering_angle)
@@ -50,6 +58,11 @@ class CarController(CarControllerBase):
     hold = np.interp(v_ego, self.long_tune.speed_bp, self.long_tune.throttle_hold)
     gain = np.interp(v_ego, self.long_tune.speed_bp, self.long_tune.throttle_gain)
     return max(hold + gain * accel, CarControllerParams.THROTTLE_INACTIVE)
+
+  def compute_net_accel(self, accel):
+    """What the engine and brakes have to provide: the request plus what gravity takes away on this slope."""
+    accel_due_to_pitch = math.sin(self.pitch.x - PITCH_OFFSET) * ACCELERATION_DUE_TO_GRAVITY
+    return accel + float(np.clip(accel_due_to_pitch, -MAX_PITCH_COMPENSATION, MAX_PITCH_COMPENSATION))
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -94,9 +107,12 @@ class CarController(CarControllerBase):
       self.apply_torque_last = apply_torque
 
     # *** longitudinal ***
+    if len(CC.orientationNED) == 3:
+      self.pitch.update(CC.orientationNED[1])
 
     if CC.longActive:
-      apply_throttle = int(round(self.compute_throttle(actuators.accel, CS.out.vEgo)))
+      net_accel = self.compute_net_accel(actuators.accel)
+      apply_throttle = int(round(self.compute_throttle(net_accel, CS.out.vEgo)))
       apply_rpm = int(round(np.interp(actuators.accel, CarControllerParams.RPM_LOOKUP_BP, CarControllerParams.RPM_LOOKUP_V)))
       apply_brake = int(round(np.interp(actuators.accel, CarControllerParams.BRAKE_LOOKUP_BP, CarControllerParams.BRAKE_LOOKUP_V)))
 

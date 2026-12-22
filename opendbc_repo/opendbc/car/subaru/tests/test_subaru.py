@@ -1,11 +1,13 @@
 import unittest
 from types import SimpleNamespace
 
+import numpy as np
+
 from opendbc.can import CANPacker
-from opendbc.car import Bus, DT_CTRL, structs
+from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
-from opendbc.car.subaru.carcontroller import STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
+from opendbc.car.subaru.carcontroller import PITCH_OFFSET, STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
 from opendbc.car.subaru.values import CAR, DBC, LONG_TUNES, CarControllerParams
 
@@ -136,7 +138,7 @@ class SubaruLong:
     self.t = 0
 
   def step(self, accel, v_ego=15., a_ego=None, pitch=0., long_active=True, state=LongCtrlState.pid, seconds=0.05):
-    CC = structs.CarControl(enabled=True, longActive=long_active, orientationNED=[0., pitch, 0.])
+    CC = structs.CarControl(enabled=True, longActive=long_active, orientationNED=[0., PITCH_OFFSET + pitch, 0.])
     CC.actuators.accel = accel
     CC.actuators.longControlState = state
     self.CI.CS.out.vEgo = v_ego
@@ -178,3 +180,11 @@ class TestSubaruLong(unittest.TestCase):
     self.car.step(1.)
     out = self.car.step(1., long_active=False)
     assert out.throttle == CarControllerParams.THROTTLE_INACTIVE and out.brake == 0
+
+  def test_slope(self):
+    flat = self.car.engage(0.).throttle
+    uphill = self.car.step(0., pitch=0.03, seconds=5).throttle
+    downhill = self.car.step(0., pitch=-0.01, seconds=5).throttle
+    gain = np.interp(15., self.tune.speed_bp, self.tune.throttle_gain)
+    self.assertAlmostEqual(uphill - flat, gain * 0.03 * ACCELERATION_DUE_TO_GRAVITY, delta=3)
+    self.assertAlmostEqual(flat - downhill, gain * 0.01 * ACCELERATION_DUE_TO_GRAVITY, delta=3)
