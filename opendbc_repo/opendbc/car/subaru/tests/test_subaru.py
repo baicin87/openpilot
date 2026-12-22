@@ -174,7 +174,10 @@ class TestSubaruLong(unittest.TestCase):
       self.assertAlmostEqual(self.car.engage(0.5, v).throttle, hold + 0.5 * gain, delta=1)
 
   def test_throttle_limits(self):
-    assert self.car.step(2., 25.).throttle == CarControllerParams.THROTTLE_MAX
+    assert self.car.step(2., 25.).throttle == CarControllerParams.THROTTLE_MAX_V[-1]
+    for v in np.arange(0., 10., 0.1):
+      limit = np.interp(v, CarControllerParams.THROTTLE_MAX_BP, CarControllerParams.THROTTLE_MAX_V)
+      assert self.car.step(2., float(v), pitch=0.1, seconds=0.2).throttle <= limit
     assert self.car.engage(-0.35, 25.).throttle >= CarControllerParams.THROTTLE_INACTIVE
 
   def test_inactive(self):

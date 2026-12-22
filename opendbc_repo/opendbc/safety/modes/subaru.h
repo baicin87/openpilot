@@ -97,6 +97,9 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
     uint32_t fl = (GET_BYTES_LE(msg, 6, 2) >> 3) & 0x1FFFU;
 
     safety.vehicle_moving = (fr | rr | rl | fl) != 0U;
+
+    uint32_t speed = fr + rr + rl + fl;
+    UPDATE_VEHICLE_SPEED((float)speed / 4.0f * 0.057f * KPH_TO_MS);
   }
 
   if (msg_matches(msg, MSG_SUBARU_Brake_Status, alt_main_bus)) {
@@ -112,9 +115,17 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
   const TorqueSteeringLimits SUBARU_STEERING_LIMITS      = SUBARU_STEERING_LIMITS_GENERATOR(2047, 50, 70);
   const TorqueSteeringLimits SUBARU_GEN2_STEERING_LIMITS = SUBARU_STEERING_LIMITS_GENERATOR(1000, 40, 40);
 
+  // At low speed much less throttle gives the same acceleration: 3400 is about 4 m/s^2 at 10 km/h.
+  // Up to 25 km/h it allows about 2 m/s^2 on a flat road, measured on an Impreza 2020 with the 1.6 engine.
+  // Above that it stays at 3400, which gives less and less acceleration as speed rises.
+  const struct lookup_t SUBARU_MAX_GAS_LOOKUP = {
+    {0., 2.8, 7.},
+    {2600., 2800., 3400.},
+  };
+
   const LongitudinalLimits SUBARU_LONG_LIMITS = {
     .min_gas = 808,       // appears to be engine braking
-    .max_gas = 3400,      // approx  2 m/s^2 when maxing cruise_rpm and cruise_throttle
+    .max_gas = (int)safety_interpolate(SUBARU_MAX_GAS_LOOKUP, vehicle_speed_ms(safety.vehicle_speed.max)),
     .inactive_gas = 1818,  // this is zero acceleration
     .max_brake = 600,     // approx -3.5 m/s^2
 

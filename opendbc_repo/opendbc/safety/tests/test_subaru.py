@@ -2,6 +2,9 @@
 import enum
 import unittest
 
+import numpy as np
+
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.subaru.values import SubaruSafetyFlags
 from opendbc.car.structs import CarParams
 import opendbc.safety.tests.common as common
@@ -45,7 +48,7 @@ def fwd_blacklisted_addr():
   return {SUBARU_CAM_BUS: [SubaruMsg.ES_LKAS, SubaruMsg.ES_DashStatus, SubaruMsg.ES_LKAS_State, SubaruMsg.ES_Infotainment]}
 
 
-class TestSubaruSafetyBase(common.CarSafetyTest):
+class TestSubaruSafetyBase(common.CarSafetyTest, common.VehicleSpeedSafetyTest):
   DBC = "subaru_global_2017_generated"
   SAFETY_MODEL = CarParams.SafetyModel.subaru
 
@@ -67,7 +70,7 @@ class TestSubaruSafetyBase(common.CarSafetyTest):
     return self.packer.make_can_msg_safety("Steering_Torque", 0, values)
 
   def _speed_msg(self, speed):
-    values = {s: speed for s in ["FR", "FL", "RR", "RL"]}
+    values = {s: speed * CV.MS_TO_KPH for s in ["FR", "FL", "RR", "RL"]}
     return self.packer.make_can_msg_safety("Wheel_Speeds", self.ALT_MAIN_BUS, values)
 
   def _user_brake_msg(self, brake):
@@ -124,7 +127,8 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
                                             SubaruMsg.ES_DashStatus, SubaruMsg.ES_LKAS_State, SubaruMsg.ES_Infotainment]}
 
   MIN_GAS = 808
-  MAX_GAS = 3400
+  MAX_GAS = 2600  # at a standstill, where the generic gas test runs
+  MAX_GAS_LOOKUP = [0., 2.8, 7.], [2600, 2800, 3400]
   MAX_POSSIBLE_GAS = 2**13 - 1
 
   MAX_BRAKE = 600
@@ -142,6 +146,27 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
 
   def _send_rpm_msg(self, rpm):
     return self.packer.make_can_msg_safety("ES_Status", SUBARU_MAIN_BUS, {"Cruise_RPM": rpm})
+
+  def _set_speed(self, speed):
+    for _ in range(common.MAX_SAMPLE_VALS):
+      self._rx(self._speed_msg(speed))
+
+  def test_gas_limit_follows_speed(self):
+    self.safety.set_controls_allowed(True)
+    # both ways, the limit has to come back down when slowing
+    for speed in [*np.arange(0, 40, 0.5), *np.arange(40, 0, -0.5)]:
+      self._set_speed(speed)
+      max_gas = np.interp(speed, *self.MAX_GAS_LOOKUP)
+      # the wheel speed's resolution is worth up to 3 counts
+      self.assertTrue(self._tx(self._send_gas_msg(int(max_gas) - 3)), speed)
+      self.assertFalse(self._tx(self._send_gas_msg(int(max_gas) + 4)), speed)
+
+  def test_gas_limit_needs_controls_at_any_speed(self):
+    for speed in (0, 5, 30):
+      self._set_speed(speed)
+      self.safety.set_controls_allowed(False)
+      self.assertFalse(self._tx(self._send_gas_msg(self.INACTIVE_GAS + 1)))
+      self.assertTrue(self._tx(self._send_gas_msg(self.INACTIVE_GAS)))
 
   def test_rpm_safety_check(self):
     self._generic_limit_safety_check(self._send_rpm_msg, self.MIN_RPM, self.MAX_RPM, 0, self.MAX_POSSIBLE_RPM, 1)

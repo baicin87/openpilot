@@ -35,7 +35,9 @@ class CarControllerParams:
       self.STEER_DELTA_DOWN = 70
 
   THROTTLE_MIN = 808
-  THROTTLE_MAX = 3400
+  # same as panda safety, which drops any message above it instead of limiting it
+  THROTTLE_MAX_BP = [0., 2.8, 7.]  # m/s
+  THROTTLE_MAX_V = [2600, 2800, 3400]
 
   THROTTLE_INACTIVE     = 1818   # EyeSight never goes lower without braking, or closing the throttle completely
   THROTTLE_ENGINE_BRAKE = 808    # while braking, eyesight sets throttle to this, probably for engine braking

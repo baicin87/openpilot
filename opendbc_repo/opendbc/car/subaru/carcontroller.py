@@ -38,6 +38,8 @@ MAX_PITCH_COMPENSATION = 1.5  # m/s^2
 BRAKE_ON_ACCEL = -0.4  # m/s^2
 BRAKE_OFF_ACCEL = -0.25  # m/s^2
 
+THROTTLE_MAX_SPEED_MARGIN = 0.2  # m/s, panda reads up to 0.08 less than vEgo in the logs
+
 LONG_STEP = 5  # frames between longitudinal commands, 20 Hz like EyeSight
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * LONG_STEP  # m/s^2 per command, same rate as toyota
 
@@ -102,9 +104,13 @@ class CarController(CarControllerBase):
     # slowly forget large temporary errors
     self.long_pid.i -= ACCEL_PID_UNWIND * float(np.sign(self.long_pid.i))
     # don't ask for more of what is already at its limit
-    at_limit = (error > 0 and self.cruise_throttle >= CarControllerParams.THROTTLE_MAX) or \
+    at_limit = (error > 0 and self.cruise_throttle >= self.throttle_max(CS.out.vEgo)) or \
                (error < 0 and self.cruise_brake >= CarControllerParams.BRAKE_MAX)
     return float(self.long_pid.update(error, speed=CS.out.vEgo, feedforward=accel, freeze_integrator=at_limit or CS.out.standstill))
+
+  @staticmethod
+  def throttle_max(v_ego):
+    return int(np.interp(v_ego - THROTTLE_MAX_SPEED_MARGIN, CarControllerParams.THROTTLE_MAX_BP, CarControllerParams.THROTTLE_MAX_V))
 
   def compute_net_accel(self, accel):
     """What the engine and brakes have to provide: the request plus what gravity takes away on this slope."""
@@ -173,7 +179,7 @@ class CarController(CarControllerBase):
         apply_brake = int(round(np.interp(net_accel, self.long_tune.brake_bp, self.long_tune.brake))) if self.braking else 0
 
         # limit min and max values
-        self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, CarControllerParams.THROTTLE_MAX))
+        self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, self.throttle_max(CS.out.vEgo)))
         apply_rpm = int(round(self.compute_rpm(self.cruise_throttle, CS.out.vEgo)))
         self.cruise_rpm = int(np.clip(apply_rpm, CarControllerParams.RPM_MIN, CarControllerParams.RPM_MAX))
         self.cruise_brake = int(np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX))
