@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL, structs
@@ -6,7 +7,9 @@ from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.subaru.carcontroller import STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
-from opendbc.car.subaru.values import CAR, DBC
+from opendbc.car.subaru.values import CAR, DBC, LONG_TUNES, CarControllerParams
+
+LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 
 class SubaruSteering:
@@ -121,3 +124,57 @@ class TestSubaruSteerPause(unittest.TestCase):
     assert self._paused(STEER_PAUSE_ANGLE + 50)
     self.car = SubaruSteering(CAR.SUBARU_IMPREZA)  # no known high angle fault
     assert not self._paused(STEER_PAUSE_ANGLE + 50)
+
+
+class SubaruLong:
+  """Runs the controller with openpilot longitudinal and reads back throttle, rpm and brake."""
+  def __init__(self, platform=CAR.SUBARU_IMPREZA_2020):
+    CarInterface = interfaces[platform]
+    self.CP = CarInterface.get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release=False, docs=False)
+    self.CI = CarInterface(self.CP)
+    self.CI.update([(0, [])])
+    self.t = 0
+
+  def step(self, accel, v_ego=15., a_ego=None, pitch=0., long_active=True, state=LongCtrlState.pid, seconds=0.05):
+    CC = structs.CarControl(enabled=True, longActive=long_active, orientationNED=[0., pitch, 0.])
+    CC.actuators.accel = accel
+    CC.actuators.longControlState = state
+    self.CI.CS.out.vEgo = v_ego
+    self.CI.CS.out.aEgo = accel if a_ego is None else a_ego
+    self.CI.CS.out.standstill = v_ego == 0
+    values = {}
+    for _ in range(round(seconds / DT_CTRL)):
+      self.t += round(DT_CTRL * 1e9)
+      for addr, dat, _ in self.CI.apply(CC.as_reader(), self.t)[1]:
+        values[addr] = int.from_bytes(dat[2:4], "little")
+    return SimpleNamespace(throttle=values[0x221] & 0x1fff, rpm=values[0x222] & 0x1fff, brake=values[0x220])
+
+  def engage(self, accel, v_ego=15.):
+    """First command after engaging, with the car already doing what is asked: no correction yet."""
+    self.step(accel, v_ego, long_active=False)
+    return self.step(accel, v_ego)
+
+
+class TestSubaruLong(unittest.TestCase):
+  def setUp(self):
+    self.car = SubaruLong()
+    self.tune = LONG_TUNES[self.car.CP.carFingerprint]
+
+  def test_only_cars_with_a_tune(self):
+    for platform in CAR:
+      CP = interfaces[platform].get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release=False, docs=False)
+      assert CP.openpilotLongitudinalControl == (platform in LONG_TUNES), platform
+
+  def test_throttle_follows_speed(self):
+    for v, hold, gain in zip(self.tune.speed_bp, self.tune.throttle_hold, self.tune.throttle_gain, strict=True):
+      self.assertAlmostEqual(self.car.engage(0., v).throttle, hold, delta=1)
+      self.assertAlmostEqual(self.car.engage(0.5, v).throttle, hold + 0.5 * gain, delta=1)
+
+  def test_throttle_limits(self):
+    assert self.car.step(2., 25.).throttle == CarControllerParams.THROTTLE_MAX
+    assert self.car.engage(-0.35, 25.).throttle >= CarControllerParams.THROTTLE_INACTIVE
+
+  def test_inactive(self):
+    self.car.step(1.)
+    out = self.car.step(1., long_active=False)
+    assert out.throttle == CarControllerParams.THROTTLE_INACTIVE and out.brake == 0

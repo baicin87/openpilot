@@ -3,7 +3,7 @@ from opendbc.car.disable_ecu import disable_ecu
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.subaru.carcontroller import CarController
 from opendbc.car.subaru.carstate import CarState
-from opendbc.car.subaru.values import CAR, GLOBAL_ES_ADDR, SubaruFlags, SubaruSafetyFlags
+from opendbc.car.subaru.values import CAR, GLOBAL_ES_ADDR, LONG_TUNES, SubaruFlags, SubaruSafetyFlags
 
 
 class CarInterface(CarInterfaceBase):
@@ -95,8 +95,8 @@ class CarInterface(CarInterfaceBase):
     else:
       raise ValueError(f"unknown car: {candidate}")
 
-    # comma disabled alpha long for all Subarus in https://github.com/commaai/opendbc/pull/3689, it is back only for this car
-    ret.alphaLongitudinalAvailable = candidate == CAR.SUBARU_IMPREZA_2020
+    # comma disabled alpha long for all Subarus in https://github.com/commaai/opendbc/pull/3689, it is back only for cars with a tune
+    ret.alphaLongitudinalAvailable = candidate in LONG_TUNES
     ret.openpilotLongitudinalControl = alpha_long and ret.alphaLongitudinalAvailable
 
     if ret.flags & SubaruFlags.GLOBAL_GEN2 and ret.openpilotLongitudinalControl:

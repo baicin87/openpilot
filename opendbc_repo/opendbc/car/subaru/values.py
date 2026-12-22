@@ -37,7 +37,7 @@ class CarControllerParams:
   THROTTLE_MIN = 808
   THROTTLE_MAX = 3400
 
-  THROTTLE_INACTIVE     = 1818   # corresponds to zero acceleration
+  THROTTLE_INACTIVE     = 1818   # EyeSight never goes lower without braking, or closing the throttle completely
   THROTTLE_ENGINE_BRAKE = 808    # while braking, eyesight sets throttle to this, probably for engine braking
 
   BRAKE_MIN = 0
@@ -47,9 +47,6 @@ class CarControllerParams:
   RPM_MAX = 3600
 
   RPM_INACTIVE = 600             # a good base rpm for zero acceleration
-
-  THROTTLE_LOOKUP_BP = [0, 2]
-  THROTTLE_LOOKUP_V = [THROTTLE_INACTIVE, THROTTLE_MAX]
 
   RPM_LOOKUP_BP = [0, 2]
   RPM_LOOKUP_V = [RPM_INACTIVE, RPM_MAX]
@@ -283,5 +280,24 @@ FW_QUERY_CONFIG = FwQueryConfig(
     Ecu.eps: [c for c in CAR if c.config.flags & SubaruFlags.GLOBAL_GEN2],
   }
 )
+
+
+@dataclass(frozen=True)
+class LongTune:
+  """How a car and its engine turn EyeSight's raw commands into acceleration, measured with stock ACC."""
+  speed_bp: list[float]       # m/s
+  throttle_hold: list[float]  # throttle that holds the speed on a flat road
+  throttle_gain: list[float]  # throttle per m/s^2 on top of it
+
+
+# Cars with openpilot longitudinal. Each engine needs its own tune
+LONG_TUNES = {
+  # EU Impreza 2020 with the 1.6 boxer: 2 hours of stock ACC, up to 99 km/h
+  CAR.SUBARU_IMPREZA_2020: LongTune(
+    speed_bp=[2.8, 5.6, 9.7, 13.9, 18.1, 22.2, 26.4],  # 10 to 95 km/h
+    throttle_hold=[2015, 2057, 2095, 2234, 2398, 2455, 2457],
+    throttle_gain=[339, 678, 1005, 1214, 1301, 1403, 1491],
+  ),
+}
 
 DBC = CAR.create_dbc_map()
