@@ -55,7 +55,7 @@ ADVISED_TAU_DOWN = 0.3  # s
 ADVISED_TAU_UP = 1.5    # s
 ADVISED_MAX_KPH = 150   # above this the road ahead is straight enough to show nothing
 # hysteresis, so the color doesn't blink when the speeds hover around a threshold
-ADVISED_LIMITED_ON_KPH = 1.0    # orange once the curves ahead need this much less than the set speed
+ADVISED_LIMITED_ON_KPH = 1.0    # orange once the curves ahead need this much less than the speed cap
 ADVISED_LIMITED_OFF_KPH = 0.3
 ADVISED_EXCEEDED_ON_KPH = 3.0   # red once the car is this much faster than the curves ahead allow
 ADVISED_EXCEEDED_OFF_KPH = 1.0
@@ -76,7 +76,7 @@ class HudRenderer(Widget):
     self.v_ego_cluster_seen: bool = False
     self.curve_speed: float = 0.0     # in display units, 0 if no curve ahead
     self.advised_speed: float = 0.0   # in display units, 0 to show nothing
-    self.advised_limited: bool = False  # True when the curves ahead lower it below the set speed
+    self.advised_limited: bool = False  # True when the curves ahead lower it below the speed cap
     self.advised_exceeded: bool = False  # True when the car is faster than the curves ahead allow
     self._curve_speed_filtered: float = 0.0
 
@@ -113,7 +113,12 @@ class HudRenderer(Widget):
     speed_conversion = CV.MS_TO_KPH if ui_state.is_metric else CV.MS_TO_MPH
     self.speed = max(0.0, v_ego * speed_conversion)
 
-    # Advised speed: the set speed, lowered when the steering can't hold the curves ahead at that speed
+    # Advised speed: the highest speed the car can reach the curves ahead at, lowered when the steering can't hold them.
+    # Without cruise that's the current speed, the car may still remember a set speed that means nothing
+    speed_cap = self.speed
+    if self.is_cruise_set and ui_state.status != UIStatus.DISENGAGED:
+      speed_cap = max(self.speed, self.set_speed)
+
     max_speed = ADVISED_MAX_KPH * (1 if ui_state.is_metric else KM_TO_MILE)
     curve_speed = sm['driverAssistance'].curveSpeed * speed_conversion
     target = curve_speed if 0 < curve_speed < max_speed else max_speed
@@ -127,15 +132,11 @@ class HudRenderer(Widget):
       self.advised_limited = self.advised_exceeded = False
     else:
       margin = (ADVISED_LIMITED_OFF_KPH if self.advised_limited else ADVISED_LIMITED_ON_KPH) * unit
-      self.advised_limited = not self.is_cruise_set or self.curve_speed < self.set_speed - margin
-      # also when the driver is above a set speed the curve allows, pressing the gas
+      self.advised_limited = self.curve_speed < speed_cap - margin
       margin = (ADVISED_EXCEEDED_OFF_KPH if self.advised_exceeded else ADVISED_EXCEEDED_ON_KPH) * unit
       self.advised_exceeded = self.speed > self.curve_speed + margin
 
-    if self.advised_limited:
-      self.advised_speed = self.curve_speed
-    else:
-      self.advised_speed = self.set_speed if self.is_cruise_set else 0.0
+    self.advised_speed = self.curve_speed if self.advised_limited else speed_cap
 
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
@@ -199,7 +200,7 @@ class HudRenderer(Widget):
     )
 
   def _draw_advised_speed(self, rect: rl.Rectangle) -> None:
-    """Draw the advised speed box below MAX: white when it's the set speed, orange when the curves ahead
+    """Draw the advised speed box below MAX: white when it's the speed cap, orange when the curves ahead
     need less, red when the car is already faster than the curves ahead allow."""
     width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
     x = rect.x + 60 + (UI_CONFIG.set_speed_width_imperial - width) // 2
