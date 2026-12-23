@@ -33,6 +33,8 @@ def main():
   CP = messaging.log_from_bytes(params.get("CarParams", block=True), car.CarParams)
   cloudlog.info("plannerd got CarParams: %s", CP.brand)
 
+  curve_speed_from_steering = params.get_bool("CurveSpeedFromSteering")
+
   ldw = LaneDepartureWarning()
   curve_warning = CurveWarning()
   longitudinal_planner = LongitudinalPlanner(CP)
@@ -46,7 +48,7 @@ def main():
     if sm.updated['modelV2']:
       update_curve_warning(curve_warning, CP, sm)
 
-      longitudinal_planner.update(sm, curve_warning.advised_speed)
+      longitudinal_planner.update(sm, curve_warning.advised_speed if curve_speed_from_steering else math.inf)
       longitudinal_planner.publish(sm, pm)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])

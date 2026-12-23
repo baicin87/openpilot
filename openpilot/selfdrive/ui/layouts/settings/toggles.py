@@ -16,6 +16,10 @@ DESCRIPTIONS = {
     "Your attention is required at all times to use this feature."
   ),
   "DisengageOnAccelerator": tr_noop("When enabled, pressing the accelerator pedal will disengage openpilot."),
+  "CurveSpeedFromSteering": tr_noop(
+    "openpilot slows down for curves with the same limit on every car. When enabled, it also slows down to the advised speed " +
+    "shown under MAX, which is based on how much your car can steer. When disabled, that speed is only shown and warned about."
+  ),
   "LongitudinalPersonality": tr_noop(
     "Standard is recommended. Aggressive follows closer, with firmer gas and braking. " +
     "Relaxed follows at the same distance as Standard, with gentler acceleration. " +
@@ -50,6 +54,12 @@ class TogglesLayout(Widget):
         DESCRIPTIONS["DisengageOnAccelerator"],
         "disengage_on_accelerator.png",
         False,
+      ),
+      "CurveSpeedFromSteering": (
+        lambda: tr("Adapt Curve Speed to Car Steering"),
+        DESCRIPTIONS["CurveSpeedFromSteering"],
+        "road.png",
+        True,
       ),
       "IsLdwEnabled": (
         lambda: tr("Enable Lane Departure Warnings"),
@@ -134,6 +144,8 @@ class TogglesLayout(Widget):
       if param == "DisengageOnAccelerator":
         self._toggles["LongitudinalPersonality"] = self._long_personality_setting
         self._toggles["InitialCruiseSpeedKph"] = self._initial_cruise_speed
+
+    self._toggles["CurveSpeedFromSteering"].set_visible(lambda: ui_state.has_longitudinal_control)
 
     self._scroller = Scroller(list(self._toggles.values()), line_separator=True, spacing=0)
 
