@@ -70,6 +70,9 @@ class CarInterface(CarInterfaceBase):
       # torque_data defaults are 2.61 / 0.15, also used as substitute by the Crosstrek and Forester hybrids
       ret.lateralTuning.torque.latAccelFactor = 1.87
       ret.lateralTuning.torque.friction = 0.14
+      # The same torque turns the wheel about twice as fast at 10-25 km/h as at 40-50 km/h
+      ret.lateralTuning.torque.kpScaleBP = [7.5, 15.]
+      ret.lateralTuning.torque.kpScaleV = [0.5, 1.]
 
     elif candidate == CAR.SUBARU_CROSSTREK_HYBRID:
       ret.steerActuatorDelay = 0.1
