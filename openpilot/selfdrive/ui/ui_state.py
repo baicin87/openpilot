@@ -68,6 +68,7 @@ class UIState:
         "managerState",
         "selfdriveState",
         "longitudinalPlan",
+        "driverAssistance",
         "gpsLocationExternal",
         "gpsLocation",
         "navInstruction",

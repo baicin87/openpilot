@@ -1,6 +1,7 @@
 import math
 
-from openpilot.selfdrive.controls.lib.curve_warning import DEFAULT_LAT_ACCEL, MAX_LAT_ACCEL, CurveWarning, advised_speed, get_lat_accel_limit, required_decel
+from openpilot.selfdrive.controls.lib.curve_limit import DEFAULT_LAT_ACCEL, MAX_LAT_ACCEL, advised_speed, get_lat_accel_limit, required_decel
+from openpilot.selfdrive.controls.lib.curve_warning import CurveWarning
 
 T_IDXS = [10 * (i / 32)**2 for i in range(33)]
 DT = 0.05
