@@ -115,7 +115,7 @@ class HudRenderer(Widget):
 
     # Advised speed: the set speed, lowered when the steering can't hold the curves ahead at that speed
     max_speed = ADVISED_MAX_KPH * (1 if ui_state.is_metric else KM_TO_MILE)
-    curve_speed = sm['selfdriveState'].curveSpeed * speed_conversion
+    curve_speed = sm['driverAssistance'].curveSpeed * speed_conversion
     target = curve_speed if 0 < curve_speed < max_speed else max_speed
     filtered = self._curve_speed_filtered if self._curve_speed_filtered > 0 else target
     tau = ADVISED_TAU_DOWN if target < filtered else ADVISED_TAU_UP

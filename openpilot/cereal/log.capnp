@@ -833,9 +833,6 @@ struct SelfdriveState {
   # configurable driving settings
   personality @11 :LongitudinalPersonality;
 
-  # m/s, top speed the steering can hold through the curves ahead (warning boundary), 0 if there is no curve
-  curveSpeed @14 :Float32;
-
   enum AudibleAlert {
     none @0;
 
@@ -879,6 +876,7 @@ struct SelfdriveState {
   deprecated :group {
     alertSound @8 :Car.CarControl.HUDControl.AudibleAlert;
     experimentalMode @10 :Bool;
+    curveSpeed @14 :Float32;  # moved to driverAssistance
   }
 }
 
@@ -1230,6 +1228,10 @@ struct DriverAssistance {
   # Lane Departure Warnings
   leftLaneDeparture @0 :Bool;
   rightLaneDeparture @1 :Bool;
+
+  # Curves ahead too tight for the steering torque available
+  curveTooFast @2 :Bool;
+  curveSpeed @3 :Float32;  # m/s, top speed now to take them braking gently, 0 if there is no curve
 
   # FCW, AEB, etc. will go here
 }
