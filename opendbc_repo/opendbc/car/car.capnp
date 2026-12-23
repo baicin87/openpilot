@@ -554,6 +554,8 @@ struct CarParams {
     steeringAngleDeadzoneDeg @5 :Float32;
     latAccelFactor @6 :Float32;
     latAccelOffset @7 :Float32;
+    kpScaleBP @9 :List(Float32);  # m/s
+    kpScaleV @10 :List(Float32);  # multiplies the shared proportional gain, empty for no change
 
     deprecated :group {
       useSteeringAngle @0 :Bool;

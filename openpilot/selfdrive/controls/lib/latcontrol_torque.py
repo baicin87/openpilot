@@ -32,13 +32,23 @@ JERK_GAIN = 0.3
 LAT_ACCEL_REQUEST_BUFFER_SECONDS = 1.0
 VERSION = 1
 
+
+def get_kp_table(torque_params) -> list[list[float]]:
+  # Cars with a lighter or heavier steering wheel can scale the shared gain by speed
+  if not len(torque_params.kpScaleBP):
+    return [INTERP_SPEEDS, KP_INTERP]
+  speeds = sorted({*INTERP_SPEEDS, *torque_params.kpScaleBP})
+  gains = np.interp(speeds, INTERP_SPEEDS, KP_INTERP) * np.interp(speeds, torque_params.kpScaleBP, torque_params.kpScaleV)
+  return [speeds, gains.tolist()]
+
+
 class LatControlTorque(LatControl):
   def __init__(self, CP, CI, dt):
     super().__init__(CP, CI, dt)
     self.torque_params = CP.lateralTuning.torque.as_builder()
     self.torque_from_lateral_accel = CI.torque_from_lateral_accel()
     self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
-    self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1/self.dt)
+    self.pid = PIDController(get_kp_table(self.torque_params), KI, rate=1/self.dt)
     self.update_limits()
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
