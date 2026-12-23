@@ -46,7 +46,7 @@ def main():
     if sm.updated['modelV2']:
       update_curve_warning(curve_warning, CP, sm)
 
-      longitudinal_planner.update(sm)
+      longitudinal_planner.update(sm, curve_warning.advised_speed)
       longitudinal_planner.publish(sm, pm)
 
       ldw.update(sm.frame, sm['modelV2'], sm['carState'], sm['carControl'])

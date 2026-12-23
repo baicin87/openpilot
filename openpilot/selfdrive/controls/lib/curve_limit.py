@@ -3,13 +3,13 @@ import math
 import numpy as np
 
 from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY
+from openpilot.selfdrive.controls.lib.curve_speed import MAX_LAT_ACCEL
 
 # Steering authority: the lateral accel reached at full torque on a flat road.
 # On the Impreza 2020 (learned factor 1.67) it was measured at 1.35-1.9 m/s^2 at 27-48 km/h at full torque,
 # the spread explained by the road bank, which is added per curve like latcontrol_torque does
 TORQUE_USE = 1.0             # fraction of latAccelFactor that can be relied on
 MIN_LAT_ACCEL = 0.5          # m/s^2, floor for roads banked away from the curve
-MAX_LAT_ACCEL = 2.5          # m/s^2, margin below the 3 m/s^2 openpilot never exceeds, for cars with more torque
 DEFAULT_LAT_ACCEL = 1.6      # m/s^2, cars without a torque tune
 
 # The model sees tight curves wider than they are: it predicts ~85% of the real curvature 1 s ahead, ~75% at 3 s.
@@ -26,7 +26,8 @@ MIN_MODEL_SPEED = 1.5        # m/s, curvature is unreliable below this
 
 
 def get_lat_accel_limit(lat_accel_factor):
-  """Lateral accel the steering can hold. lat_accel_factor is None if the car has no torque tune."""
+  """Lateral accel the steering can hold, up to where openpilot slows down for any car.
+  lat_accel_factor is None if the car has no torque tune."""
   if lat_accel_factor is None or lat_accel_factor <= 0:
     return DEFAULT_LAT_ACCEL
   return min(TORQUE_USE * lat_accel_factor, MAX_LAT_ACCEL)
