@@ -175,7 +175,8 @@ class TestSubaruLong(unittest.TestCase):
   def test_throttle_follows_speed(self):
     for v, hold, gain in zip(self.tune.speed_bp, self.tune.throttle_hold, self.tune.throttle_gain, strict=True):
       self.assertAlmostEqual(self.car.engage(0., v).throttle, hold, delta=1)
-      self.assertAlmostEqual(self.car.engage(0.5, v).throttle, hold + 0.5 * gain, delta=1)
+      # on the motorway the same request can reach the panda's limit
+      self.assertAlmostEqual(self.car.engage(0.5, v).throttle, min(hold + 0.5 * gain, CarControllerParams.THROTTLE_MAX_V[-1]), delta=1)
 
   def test_throttle_limits(self):
     assert self.car.step(2., 25.).throttle == CarControllerParams.THROTTLE_MAX_V[-1]

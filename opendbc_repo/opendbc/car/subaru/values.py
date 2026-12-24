@@ -297,11 +297,11 @@ class LongTune:
 
 # Cars with openpilot longitudinal. Each engine needs its own tune
 LONG_TUNES = {
-  # EU Impreza 2020 with the 1.6 boxer: 2 hours of stock ACC, up to 99 km/h
+  # EU Impreza 2020 with the 1.6 boxer: 2.5 hours of stock ACC, up to 109 km/h
   CAR.SUBARU_IMPREZA_2020: LongTune(
-    speed_bp=[2.8, 5.6, 9.7, 13.9, 18.1, 22.2, 26.4],  # 10 to 95 km/h
-    throttle_hold=[2015, 2057, 2095, 2234, 2398, 2455, 2457],
-    throttle_gain=[339, 678, 1005, 1214, 1301, 1403, 1491],
+    speed_bp=[2.8, 5.6, 9.7, 13.9, 18.1, 22.2, 26.4, 30.6],  # 10 to 110 km/h
+    throttle_hold=[2015, 2057, 2095, 2234, 2398, 2455, 2457, 2700],
+    throttle_gain=[339, 678, 1005, 1214, 1301, 1403, 1491, 1491],
     # few samples under -2 m/s^2, none under -3.5
     brake_bp=[-4.5, -3.5, -2., -1., -0.4],
     brake=[600, 450, 240, 90, 0],
