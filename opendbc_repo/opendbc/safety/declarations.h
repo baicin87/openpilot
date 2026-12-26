@@ -74,6 +74,8 @@
 // max number of RX checks in a safety config; their dynamic state is shared by all safety modes
 #define MAX_RX_CHECKS 12U
 #define MAX_SAMPLE_VALS 6
+// messages of the driver's pedals kept to check openpilot's copies for the camera
+#define SUBARU_PEDAL_HISTORY_LEN 10U
 // used to represent floating point vehicle speed in a sample_t
 #define VEHICLE_SPEED_FACTOR 1000.0f
 #define MAX_RT_INTERVAL 250000U
@@ -336,6 +338,12 @@ typedef struct {
   // Only Summon is currently supported due to Autopark not setting Autopark state properly
   bool tesla_autopark;
   bool tesla_autopark_prev;
+
+  // Subaru openpilot longitudinal, see modes/subaru.h
+  uint8_t subaru_throttle_pedal[SUBARU_PEDAL_HISTORY_LEN];
+  uint8_t subaru_throttle_pedal_idx;
+  bool subaru_brake_pedal[SUBARU_PEDAL_HISTORY_LEN];
+  uint8_t subaru_brake_pedal_idx;
 
   bool volkswagen_set_button_prev;
   bool volkswagen_resume_button_prev;

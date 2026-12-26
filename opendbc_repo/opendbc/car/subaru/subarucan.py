@@ -57,6 +57,7 @@ def create_es_distance(packer, frame, es_distance_msg, bus, pcm_cancel_cmd, long
     # Do not disable openpilot on Eyesight Soft Disable, if openpilot is controlling long
     values["Cruise_Soft_Disable"] = 0
     values["Cruise_Fault"] = 0
+    values["Cruise_EPB"] = 0  # EyeSight asks for the parking brake at a stop
 
     values["Cruise_Brake_Active"] = brake_cmd
 
@@ -198,6 +199,7 @@ def create_es_brake(packer, frame, es_brake_msg, long_enabled, long_active, brak
   values["COUNTER"] = frame % 0x10
 
   if long_enabled:
+    values["AEB_Status"] = 0  # EyeSight's, it doesn't go with openpilot's brake pressure
     values["Cruise_Brake_Fault"] = 0
     values["Cruise_Activated"] = long_active
 
@@ -280,6 +282,44 @@ def create_es_static_2(packer):
   }
 
   return packer.make_can_msg("ES_STATIC_2", CanBus.main, values)
+
+
+# *** copies of the car's messages, for the camera ***
+
+def create_brake_status_copy(packer, frame, brake_status_msg, es_brake):
+  values = {s: brake_status_msg[s] for s in [
+    "CHECKSUM",
+    "Signal1",
+    "Signal2",
+    "Brake",
+    "Signal3",
+  ]}
+
+  values["COUNTER"] = frame % 0x10
+  values["ES_Brake"] = es_brake
+
+  return packer.make_can_msg("Brake_Status", CanBus.camera, values)
+
+
+def create_throttle_copy(packer, frame, throttle_msg, throttle_cruise):
+  values = {s: throttle_msg[s] for s in [
+    "CHECKSUM",
+    "Signal1",
+    "Engine_RPM",
+    "Neutral",
+    "Throttle_Pedal",
+    "Throttle_Combo",
+    "Signal3",
+    "Off_Accel",
+  ]}
+
+  values["COUNTER"] = frame % 0x10
+  values["Throttle_Cruise"] = throttle_cruise
+
+  if values["Throttle_Pedal"] == 0:
+    values["Throttle_Combo"] = throttle_cruise
+
+  return packer.make_can_msg("Throttle", CanBus.camera, values)
 
 
 # *** Subaru Pre-global ***

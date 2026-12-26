@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from opendbc.can import CANPacker
+from opendbc.can import CANPacker, CANParser
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
@@ -304,3 +304,83 @@ class TestSubaruLong(unittest.TestCase):
     cruise, accelerating, braking = self.car.engage(0.), self.car.engage(0.8), self.car.engage(-1.)
     assert self.tune.rpm_idle <= braking.rpm < cruise.rpm < accelerating.rpm < CarControllerParams.RPM_MAX
     assert self.car.step(-2., 0., 0.).rpm == self.tune.rpm_idle
+
+
+class TestSubaruCameraCopies(unittest.TestCase):
+  """What EyeSight gets about the car while openpilot controls gas and brakes."""
+  def setUp(self):
+    self.car = SubaruLong()
+    self.tune = LONG_TUNES[CAR.SUBARU_IMPREZA_2020]
+    dbc = DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt]
+    self.packer = CANPacker(dbc)
+    self.parser = CANParser(dbc, [("Throttle", 100), ("Brake_Status", 50)], 2)
+
+  def _step(self, accel=0., v_ego=15., camera_brake=False, camera_throttle=1818, pedal=0, brake_pedal=False, long_active=True, frames=10):
+    """Returns every Throttle and Brake_Status the camera got."""
+    throttle, brake_status = [], []
+    for _ in range(frames):
+      self.car.t += round(DT_CTRL * 1e9)
+      msgs = [
+        self.packer.make_can_msg("Throttle", 0, {"Throttle_Pedal": pedal, "Throttle_Cruise": 99, "Throttle_Combo": pedal or 99, "Engine_RPM": 1500}),
+        self.packer.make_can_msg("Brake_Status", 0, {"Brake": brake_pedal, "ES_Brake": not camera_brake}),
+        self.packer.make_can_msg("ES_Brake", 2, {"Cruise_Brake_Active": camera_brake}),
+        self.packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": camera_throttle}),
+      ]
+      self.car.CI.update([(self.car.t, [CanData(*m) for m in msgs])])
+      CC = structs.CarControl(enabled=True, longActive=long_active, orientationNED=[0., PITCH_OFFSET, 0.])
+      CC.actuators.accel = accel
+      CC.actuators.longControlState = LongCtrlState.pid
+      self.car.CI.CS.out.vEgo = v_ego
+      self.car.CI.CS.out.aEgo = accel
+      self.car.CI.CS.out.standstill = v_ego == 0
+      sent = [CanData(*m) for m in self.car.CI.apply(CC.as_reader(), self.car.t)[1] if m[2] == 2]
+      self.parser.update([(self.car.t, sent)])
+      throttle += [dict(self.parser.vl["Throttle"])] * any(m.address == 0x40 for m in sent)
+      brake_status += [dict(self.parser.vl["Brake_Status"])] * any(m.address == 0x13c for m in sent)
+    return throttle, brake_status
+
+  def test_rate_and_counters(self):
+    self._step()
+    throttle, brake_status = self._step(frames=40)
+    assert (len(throttle), len(brake_status)) == (40, 20)
+    for msgs in (throttle, brake_status):
+      assert all((b["COUNTER"] - a["COUNTER"]) % 16 == 1 for a, b in zip(msgs, msgs[1:], strict=False))
+
+  def test_brake_answers_the_camera(self):
+    # whatever openpilot does with the brakes, engaged or not
+    for long_active in (True, False):
+      for accel in (-2., 0.5):
+        for camera_brake in (True, False):
+          self._step(accel, camera_brake=camera_brake, long_active=long_active)
+          assert all(m["ES_Brake"] == camera_brake for m in self._step(accel, camera_brake=camera_brake, long_active=long_active)[1])
+
+  def test_throttle_answers_the_camera(self):
+    for command, answer in zip(self.tune.throttle_cruise_bp, self.tune.throttle_cruise, strict=True):
+      self._step(camera_throttle=command)
+      for m in self._step(-2., camera_throttle=command)[0]:
+        assert m["Throttle_Cruise"] == m["Throttle_Combo"] == answer
+        assert m["Engine_RPM"] == 1500
+
+  def test_camera_requests_stay_off_the_car(self):
+    for _ in range(2):  # the parser drops the first message
+      self.car.t += round(DT_CTRL * 1e9)
+      self.car.CI.update([(self.car.t, [CanData(*self.packer.make_can_msg("ES_Distance", 2, {"Cruise_EPB": 1})),
+                                        CanData(*self.packer.make_can_msg("ES_Brake", 2, {"AEB_Status": 8, "Brake_Pressure": 300}))])])
+    assert self.car.CI.CS.es_distance_msg["Cruise_EPB"] == 1 and self.car.CI.CS.es_brake_msg["AEB_Status"] == 8
+    parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_Distance", 20), ("ES_Brake", 20)], 0)
+    CC = structs.CarControl(enabled=True, longActive=True, orientationNED=[0., PITCH_OFFSET, 0.])
+    for _ in range(20):
+      self.car.t += round(DT_CTRL * 1e9)
+      parser.update([(self.car.t, [CanData(*m) for m in self.car.CI.apply(CC.as_reader(), self.car.t)[1] if m[2] == 0])])
+    assert parser.vl["ES_Distance"]["Cruise_Throttle"] != 0  # the messages did arrive
+    assert parser.vl["ES_Distance"]["Cruise_EPB"] == 0
+    assert parser.vl["ES_Brake"]["AEB_Status"] == 0
+
+  def test_driver_pedals_stay_real(self):
+    for pedal, brake_pedal in ((0, False), (40, False), (0, True)):
+      self._step(pedal=pedal, brake_pedal=brake_pedal)
+      throttle, brake_status = self._step(pedal=pedal, brake_pedal=brake_pedal)
+      assert all(m["Throttle_Pedal"] == pedal for m in throttle)
+      assert all(m["Brake"] == brake_pedal for m in brake_status)
+      if pedal:
+        assert all(m["Throttle_Combo"] == pedal for m in throttle)

@@ -49,6 +49,11 @@ THROTTLE_MAX_SPEED_MARGIN = 0.2  # m/s, panda reads up to 0.08 less than vEgo in
 LONG_STEP = 5  # frames between longitudinal commands, 20 Hz like EyeSight
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * LONG_STEP  # m/s^2 per command, same rate as toyota
 
+# EyeSight's own ACC stays on behind openpilot longitudinal, and it faults until the next ignition once the brake module
+# hasn't echoed its brake request for 0.4 s, AEB included. With stock ACC the two never differ for more than 0.1 s.
+# So it gets copies of the car's messages, with the response its own commands would have had. The driver's pedals stay real.
+BRAKE_STATUS_STEP = 2  # frames, 50 Hz like the car's. Throttle is sent every frame
+
 
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
@@ -136,6 +141,17 @@ class CarController(CarControllerBase):
     tune = self.long_tune
     throttle = max(throttle, CarControllerParams.THROTTLE_INACTIVE)  # EyeSight doesn't lower it any further when braking
     return max(tune.rpm_offset + tune.rpm_per_speed * v_ego + tune.rpm_per_throttle * throttle, tune.rpm_idle)
+
+  def create_camera_copies(self, CS):
+    can_sends = []
+
+    if self.frame % BRAKE_STATUS_STEP == 0:
+      can_sends.append(subarucan.create_brake_status_copy(self.packer, self.frame // BRAKE_STATUS_STEP, CS.brake_status_msg,
+                                                           CS.es_brake_msg["Cruise_Brake_Active"]))
+
+    throttle_cruise = int(round(np.interp(CS.es_distance_msg["Cruise_Throttle"], self.long_tune.throttle_cruise_bp, self.long_tune.throttle_cruise)))
+    can_sends.append(subarucan.create_throttle_copy(self.packer, self.frame, CS.throttle_msg, throttle_cruise))
+    return can_sends
 
   def update(self, CC, CS, now_nanos):
     actuators = CC.actuators
@@ -252,6 +268,8 @@ class CarController(CarControllerBase):
 
           can_sends.append(subarucan.create_es_distance(self.packer, self.frame // LONG_STEP, CS.es_distance_msg, 0, pcm_cancel_cmd,
                                                         self.CP.openpilotLongitudinalControl, self.cruise_brake > 0, self.cruise_throttle))
+
+        can_sends.extend(self.create_camera_copies(CS))
       else:
         if pcm_cancel_cmd:
           if not (self.CP.flags & SubaruFlags.HYBRID):

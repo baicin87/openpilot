@@ -37,6 +37,8 @@ class CarState(CarStateBase):
       ret.brakePressed = cp_brakes.vl["Brake_Status"]["Brake"] == 1
       if self.CP.openpilotLongitudinalControl:
         self.brake_lights = cp_brakes.vl["Brake_Pedal"]["Brake_Lights"] == 1
+        self.throttle_msg = copy.copy(throttle_msg)
+        self.brake_status_msg = copy.copy(cp_brakes.vl["Brake_Status"])
 
     cp_es_distance = cp_alt if self.CP.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID) else cp_cam
     if not (self.CP.flags & SubaruFlags.HYBRID):

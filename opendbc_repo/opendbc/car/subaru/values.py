@@ -293,6 +293,8 @@ class LongTune:
   rpm_offset: float
   rpm_per_speed: float        # per m/s
   rpm_per_throttle: float
+  throttle_cruise_bp: list[int]  # the camera's Cruise_Throttle
+  throttle_cruise: list[int]     # what the engine reports back for it, Throttle_Cruise
 
 
 # Cars with openpilot longitudinal. Each engine needs its own tune
@@ -308,6 +310,9 @@ LONG_TUNES = {
     creep_speed_bp=[0.4, 0.8, 1.4, 2., 3.],  # up to 11 km/h
     creep_accel=[0.8, 0.7, 0.5, 0.3, 0.],
     rpm_idle=1040, rpm_offset=-440, rpm_per_speed=23.3, rpm_per_throttle=0.638,
+    # few samples at 3200, EyeSight almost never asks for more
+    throttle_cruise_bp=[808, 1818, 2000, 2200, 2400, 2600, 2800, 3000, 3100, 3200],
+    throttle_cruise=[0, 2, 15, 21, 28, 42, 54, 66, 76, 100],
   ),
 }
 

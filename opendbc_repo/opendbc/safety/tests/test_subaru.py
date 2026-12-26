@@ -41,7 +41,9 @@ def lkas_tx_msgs(alt_bus):
 
 def long_tx_msgs():
   return [[SubaruMsg.ES_Brake,          SUBARU_MAIN_BUS],
-          [SubaruMsg.ES_Status,         SUBARU_MAIN_BUS]]
+          [SubaruMsg.ES_Status,         SUBARU_MAIN_BUS],
+          [SubaruMsg.Brake_Status,      SUBARU_CAM_BUS],
+          [SubaruMsg.Throttle,          SUBARU_CAM_BUS]]
 
 
 def fwd_blacklisted_addr():
@@ -122,9 +124,13 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
   TX_MSGS = lkas_tx_msgs(SUBARU_MAIN_BUS) + long_tx_msgs()
   RELAY_MALFUNCTION_ADDRS = {SUBARU_MAIN_BUS: (SubaruMsg.ES_LKAS, SubaruMsg.ES_DashStatus, SubaruMsg.ES_LKAS_State,
                                                SubaruMsg.ES_Infotainment, SubaruMsg.ES_Brake, SubaruMsg.ES_Status,
-                                               SubaruMsg.ES_Distance)}
+                                               SubaruMsg.ES_Distance),
+                             SUBARU_CAM_BUS: (SubaruMsg.Brake_Status, SubaruMsg.Throttle)}
   FWD_BLACKLISTED_ADDRS = {SUBARU_CAM_BUS: [SubaruMsg.ES_LKAS, SubaruMsg.ES_Brake, SubaruMsg.ES_Distance, SubaruMsg.ES_Status,
-                                            SubaruMsg.ES_DashStatus, SubaruMsg.ES_LKAS_State, SubaruMsg.ES_Infotainment]}
+                                            SubaruMsg.ES_DashStatus, SubaruMsg.ES_LKAS_State, SubaruMsg.ES_Infotainment],
+                           SUBARU_MAIN_BUS: [SubaruMsg.Brake_Status, SubaruMsg.Throttle]}
+
+  PEDAL_HISTORY = 10
 
   MIN_GAS = 808
   MAX_GAS = 2600  # at a standstill, where the generic gas test runs
@@ -137,6 +143,10 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
   MIN_RPM = 0
   MAX_RPM = 3600
   MAX_POSSIBLE_RPM = 2**13 - 1
+
+  def setUp(self):
+    super().setUp()
+    self.copy_packer = common.CANPackerSafety(self.DBC)  # its own counters, the copies are not the car's messages
 
   def _send_gas_msg(self, gas):
     return self.packer.make_can_msg_safety("ES_Distance", SUBARU_MAIN_BUS, {"Cruise_Throttle": gas})
@@ -170,6 +180,57 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
 
   def test_rpm_safety_check(self):
     self._generic_limit_safety_check(self._send_rpm_msg, self.MIN_RPM, self.MAX_RPM, 0, self.MAX_POSSIBLE_RPM, 1)
+
+  def test_no_parking_brake(self):
+    for controls_allowed in (True, False):
+      self.safety.set_controls_allowed(controls_allowed)
+      for epb in (0, 1):
+        msg = self.packer.make_can_msg_safety("ES_Distance", SUBARU_MAIN_BUS, {"Cruise_Throttle": self.INACTIVE_GAS, "Cruise_EPB": epb})
+        self.assertEqual(not epb, self._tx(msg))
+
+  def _brake_copy_msg(self, brake, es_brake):
+    return self.copy_packer.make_can_msg_safety("Brake_Status", SUBARU_CAM_BUS, {"Brake": brake, "ES_Brake": es_brake})
+
+  def _throttle_copy_msg(self, pedal, throttle_cruise=0):
+    return self.copy_packer.make_can_msg_safety("Throttle", SUBARU_CAM_BUS,
+                                           {"Throttle_Pedal": pedal, "Throttle_Cruise": throttle_cruise})
+
+  def test_brake_copy_keeps_the_real_pedal(self):
+    for controls_allowed in (True, False):
+      for pedal in (0, 1):
+        for _ in range(self.PEDAL_HISTORY):
+          self._rx(self._user_brake_msg(pedal))
+        self.safety.set_controls_allowed(controls_allowed)
+        for es_brake in (0, 1):
+          self.assertTrue(self._tx(self._brake_copy_msg(pedal, es_brake)))
+          self.assertFalse(self._tx(self._brake_copy_msg(1 - pedal, es_brake)))
+
+  def test_throttle_copy_keeps_the_real_pedal(self):
+    for speed, controls_allowed in ((0, True), (0, False), (10, True), (10, False)):
+      self._set_speed(speed)
+      for pedal in (0, 30, 255):
+        for _ in range(self.PEDAL_HISTORY):
+          self._rx(self._user_gas_msg(pedal))
+        self.safety.set_controls_allowed(controls_allowed)
+        for sent in range(256):
+          self.assertEqual(sent == pedal, self._tx(self._throttle_copy_msg(sent, 40)), (sent, pedal))
+
+  def test_copies_can_be_a_few_messages_behind(self):
+    self._set_speed(10)
+    for _ in range(self.PEDAL_HISTORY):
+      self._rx(self._user_gas_msg(0))
+      self._rx(self._user_brake_msg(0))
+    self._rx(self._user_brake_msg(1))
+    for i in range(1, self.PEDAL_HISTORY):
+      self._rx(self._user_gas_msg(10 * i))
+      self._rx(self._user_brake_msg(1))
+      if i < self.PEDAL_HISTORY - 1:
+        self.assertTrue(self._tx(self._brake_copy_msg(0, 0)), i)
+      self.assertTrue(self._tx(self._throttle_copy_msg(0)), i)
+    self.assertFalse(self._tx(self._brake_copy_msg(0, 0)))
+    self._rx(self._user_gas_msg(100))
+    self.assertFalse(self._tx(self._throttle_copy_msg(0)))
+    self.assertTrue(self._tx(self._throttle_copy_msg(10)))
 
 
 class TestSubaruGen2TorqueSafetyBase(TestSubaruTorqueSafetyBase):

@@ -36,6 +36,7 @@
 
 #define SUBARU_MAIN_BUS 0U
 #define SUBARU_ALT_BUS  1U
+#define SUBARU_CAM_BUS  2U
 
 #define SUBARU_BASE_TX_MSGS(alt_bus, lkas_msg) \
   {(lkas_msg),                   SUBARU_MAIN_BUS, 8, .check_relay = true},  \
@@ -50,6 +51,9 @@
   {MSG_SUBARU_ES_Distance, SUBARU_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_ES_Brake,    SUBARU_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_ES_Status,   SUBARU_MAIN_BUS, 8, .check_relay = true}, \
+  /* openpilot's copies for the camera, which no longer gets the car's own */ \
+  {MSG_SUBARU_Brake_Status, SUBARU_CAM_BUS, 8, .check_relay = true}, \
+  {MSG_SUBARU_Throttle,     SUBARU_CAM_BUS, 8, .check_relay = true}, \
 
 #define SUBARU_COMMON_RX_CHECKS(alt_bus)                                                                                                         \
   {.msg = {{MSG_SUBARU_Throttle,        SUBARU_MAIN_BUS, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
@@ -57,6 +61,28 @@
   {.msg = {{MSG_SUBARU_Wheel_Speeds,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_Brake_Status,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_CruiseControl,   (alt_bus),       8, 20U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+
+// The copies for the camera are built from the last message openpilot parsed, so during a quick pedal movement they are
+// a few messages behind. Accept any value the car sent in the last SUBARU_PEDAL_HISTORY_LEN messages.
+static bool subaru_seen_throttle_pedal(uint8_t pedal) {
+  bool seen = false;
+  for (uint8_t i = 0U; i < SUBARU_PEDAL_HISTORY_LEN; i++) {
+    if (safety.subaru_throttle_pedal[i] == pedal) {
+      seen = true;
+    }
+  }
+  return seen;
+}
+
+static bool subaru_seen_brake_pedal(bool pressed) {
+  bool seen = false;
+  for (uint8_t i = 0U; i < SUBARU_PEDAL_HISTORY_LEN; i++) {
+    if (safety.subaru_brake_pedal[i] == pressed) {
+      seen = true;
+    }
+  }
+  return seen;
+}
 
 static uint32_t subaru_get_checksum(const CANPacket_t *msg) {
   return (uint8_t)msg->data[0];
@@ -104,10 +130,14 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
 
   if (msg_matches(msg, MSG_SUBARU_Brake_Status, alt_main_bus)) {
     safety.brake_pressed = GET_BIT(msg, 62U);
+    safety.subaru_brake_pedal[safety.subaru_brake_pedal_idx] = safety.brake_pressed;
+    safety.subaru_brake_pedal_idx = (safety.subaru_brake_pedal_idx + 1U) % SUBARU_PEDAL_HISTORY_LEN;
   }
 
   if (msg_matches(msg, MSG_SUBARU_Throttle, SUBARU_MAIN_BUS)) {
     safety.gas_pressed = msg->data[4] != 0U;
+    safety.subaru_throttle_pedal[safety.subaru_throttle_pedal_idx] = msg->data[4];
+    safety.subaru_throttle_pedal_idx = (safety.subaru_throttle_pedal_idx + 1U) % SUBARU_PEDAL_HISTORY_LEN;
   }
 }
 
@@ -164,12 +194,23 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
     bool cruise_cancel = GET_BIT(msg, 56U);
 
     if (safety_setup.subaru_longitudinal) {
-      violation = longitudinal_gas_checks((int)cruise_throttle, SUBARU_LONG_LIMITS);
+      // openpilot never asks for the parking brake
+      const bool cruise_epb = GET_BIT(msg, 38U);
+      violation = longitudinal_gas_checks((int)cruise_throttle, SUBARU_LONG_LIMITS) || cruise_epb;
     } else {
       // If openpilot is not controlling long, only allow ES_Distance for cruise cancel requests,
       // (when Cruise_Cancel is true, and Cruise_Throttle is inactive)
       violation = (cruise_throttle != (uint32_t)SUBARU_LONG_LIMITS.inactive_gas) || !cruise_cancel;
     }
+  }
+
+  // the camera's copies can report any response to ES commands, but never a pedal the driver isn't pressing
+  if (msg->addr == MSG_SUBARU_Brake_Status) {
+    violation = !subaru_seen_brake_pedal(GET_BIT(msg, 62U));
+  }
+
+  if (msg->addr == MSG_SUBARU_Throttle) {
+    violation = !subaru_seen_throttle_pedal(msg->data[4]);
   }
 
   if (violation) {
