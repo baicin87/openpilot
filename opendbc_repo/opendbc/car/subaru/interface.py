@@ -13,6 +13,9 @@ class CarInterface(CarInterfaceBase):
   def update(self, can_packets) -> structs.CarState:
     ret = super().update(can_packets)
     ret.steerPaused = self.CC.steer_paused
+    if self.CP.openpilotLongitudinalControl:
+      # openpilot's own, EyeSight only holds behind another car
+      ret.cruiseState.standstill = self.CC.standstill_hold
     return ret
 
   @staticmethod

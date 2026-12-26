@@ -21,6 +21,7 @@ class CarState(CarStateBase):
     self.vdc_speed_kph = 0.
 
     self.brake_lights = False
+    self.resume_button = False
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]
@@ -37,6 +38,7 @@ class CarState(CarStateBase):
       ret.brakePressed = cp_brakes.vl["Brake_Status"]["Brake"] == 1
       if self.CP.openpilotLongitudinalControl:
         self.brake_lights = cp_brakes.vl["Brake_Pedal"]["Brake_Lights"] == 1
+        self.resume_button = cp.vl["Cruise_Buttons"]["Resume"] == 1
         self.throttle_msg = copy.copy(throttle_msg)
         self.brake_status_msg = copy.copy(cp_brakes.vl["Brake_Status"])
 

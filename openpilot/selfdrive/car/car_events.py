@@ -92,6 +92,10 @@ class CarEvents:
       elif CS.steerPaused:
         events.add(EventName.steerPaused)
 
+      # once openpilot would leave, but it's up to the driver
+      if self.CP.openpilotLongitudinalControl and CS.cruiseState.standstill and CC.cruiseControl.resume:
+        events.add(EventName.resumeRequired)
+
     elif self.CP.brand == 'volkswagen':
       if self.CP.openpilotLongitudinalControl:
         if CS.vEgo < self.CP.minEnableSpeed + 0.5:

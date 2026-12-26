@@ -34,3 +34,17 @@ class TestSubaruSteerPaused(OpenpilotTestCase):
   def test_eps_fault_keeps_the_stock_alert(self):
     self._drive(2.0)
     assert self._drive(0.1, steerFaultTemporary=True, steeringAngleDeg=100.) == {EventName.steerTempUnavailable}
+
+
+class TestSubaruResumeRequired(OpenpilotTestCase):
+  def _alert(self, long, standstill, wants_to_leave):
+    CP = car.CarParams.new_message(brand='subaru', carFingerprint=CAR.SUBARU_IMPREZA_2020, openpilotLongitudinalControl=long)
+    CS = car.CarState.new_message(standstill=True, cruiseState={'standstill': standstill})
+    CC = car.CarControl.new_message(cruiseControl={'resume': wants_to_leave})
+    return EventName.resumeRequired in CarEvents(CP).update(CS, CS, CC).names
+
+  def test_only_when_openpilot_waits_for_the_driver(self):
+    assert self._alert(True, True, True)
+    assert not self._alert(True, True, False)
+    assert not self._alert(True, False, True)
+    assert not self._alert(False, True, True)  # stock ACC has its own message on the dash

@@ -7,7 +7,7 @@ from opendbc.can import CANPacker, CANParser
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
-from opendbc.car.subaru.carcontroller import BRAKE_OFF_ACCEL, BRAKE_ON_ACCEL, PITCH_OFFSET, \
+from opendbc.car.subaru.carcontroller import BRAKE_OFF_ACCEL, BRAKE_ON_ACCEL, PITCH_OFFSET, STANDSTILL_HOLD_FRAMES, \
                                               STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
 from opendbc.car.subaru.values import CAR, DBC, LONG_TUNES, CarControllerParams
@@ -304,6 +304,69 @@ class TestSubaruLong(unittest.TestCase):
     cruise, accelerating, braking = self.car.engage(0.), self.car.engage(0.8), self.car.engage(-1.)
     assert self.tune.rpm_idle <= braking.rpm < cruise.rpm < accelerating.rpm < CarControllerParams.RPM_MAX
     assert self.car.step(-2., 0., 0.).rpm == self.tune.rpm_idle
+
+
+class TestSubaruStandstillHold(unittest.TestCase):
+  def setUp(self):
+    self.car = SubaruLong()
+    self.packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
+
+  def _step(self, frames, stopping=True, v_ego=0., long_active=True, resume=False, camera_hold=False):
+    state = LongCtrlState.stopping if stopping else LongCtrlState.pid
+    for _ in range(frames):
+      self.car.t += round(DT_CTRL * 1e9)
+      msgs = [
+        self.packer.make_can_msg("Cruise_Buttons", 0, {"Resume": resume}),
+        self.packer.make_can_msg("ES_DashStatus", 2, {"Cruise_State": 3 if camera_hold else 0}),
+        self.packer.make_can_msg("Wheel_Speeds", 0, dict.fromkeys(("FL", "FR", "RL", "RR"), v_ego * 3.6)),
+      ]
+      CS = self.car.CI.update([(self.car.t, [CanData(*m) for m in msgs])])
+      CC = structs.CarControl(enabled=True, longActive=long_active, orientationNED=[0., PITCH_OFFSET, 0.])
+      CC.actuators.accel = -1. if stopping else 1.
+      CC.actuators.longControlState = state
+      self.car.CI.apply(CC.as_reader(), self.car.t)
+    return CS.cruiseState.standstill
+
+  def _hold(self):
+    assert self._step(STANDSTILL_HOLD_FRAMES + 10)
+
+  def test_holds_after_a_while(self):
+    assert not self._step(STANDSTILL_HOLD_FRAMES - 5)
+    assert self._step(10)
+    assert self._step(3000)
+
+  def test_short_stop_leaves_by_itself(self):
+    for _ in range(3):
+      assert not self._step(STANDSTILL_HOLD_FRAMES - 5)
+      assert not self._step(20, stopping=False)
+
+  def test_only_the_driver_releases(self):
+    for release in ({"resume": True}, {"long_active": False}):
+      self._hold()
+      assert self._step(100, stopping=False)  # openpilot wants to leave
+      assert self._step(20, v_ego=0.3)  # a small roll
+      self._step(4, **release)
+      assert not self._step(STANDSTILL_HOLD_FRAMES * 2, stopping=False)  # free to leave, however slowly
+
+  def test_holds_again_if_it_stays_stopped(self):
+    self._hold()
+    self._step(4, resume=True)
+    assert not self._step(STANDSTILL_HOLD_FRAMES - 10)
+    assert self._step(20)
+
+  def test_not_while_moving(self):
+    assert not self._step(STANDSTILL_HOLD_FRAMES * 2, v_ego=2.)
+
+  def test_ignores_the_camera(self):
+    assert not self._step(STANDSTILL_HOLD_FRAMES * 2, stopping=False, camera_hold=True)
+
+  def test_stock_long_uses_the_camera(self):
+    CarInterface = interfaces[CAR.SUBARU_IMPREZA_2020]
+    self.car.CP = CarInterface.get_params(CAR.SUBARU_IMPREZA_2020, dict.fromkeys(range(7), {}), [], alpha_long=False, is_release=False, docs=False)
+    self.car.CI = CarInterface(self.car.CP)
+    self.car.CI.update([(0, [])])
+    assert not self._step(STANDSTILL_HOLD_FRAMES * 2)
+    assert self._step(5, camera_hold=True)
 
 
 class TestSubaruCameraCopies(unittest.TestCase):

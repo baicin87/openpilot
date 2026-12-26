@@ -49,6 +49,9 @@ THROTTLE_MAX_SPEED_MARGIN = 0.2  # m/s, panda reads up to 0.08 less than vEgo in
 LONG_STEP = 5  # frames between longitudinal commands, 20 Hz like EyeSight
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * LONG_STEP  # m/s^2 per command, same rate as toyota
 
+# Like stock ACC, which goes into Hold after about 1.5 s: past that, only the driver makes the car leave, with gas or RES
+STANDSTILL_HOLD_FRAMES = round(1.5 / DT_CTRL)
+
 # EyeSight's own ACC stays on behind openpilot longitudinal, and it faults until the next ignition once the brake module
 # hasn't echoed its brake request for 0.4 s, AEB included. With stock ACC the two never differ for more than 0.1 s.
 # So it gets copies of the car's messages, with the response its own commands would have had. The driver's pedals stay real.
@@ -79,6 +82,8 @@ class CarController(CarControllerBase):
     self.cruise_rpm = CarControllerParams.RPM_MIN
     self.cruise_brake = CarControllerParams.BRAKE_MIN
     self.brake_lights = False
+    self.stopped_frames = 0
+    self.standstill_hold = False
 
   def update_steer_paused(self, lat_active, CS):
     angle = abs(CS.vdc_steering_angle)
@@ -142,6 +147,16 @@ class CarController(CarControllerBase):
     throttle = max(throttle, CarControllerParams.THROTTLE_INACTIVE)  # EyeSight doesn't lower it any further when braking
     return max(tune.rpm_offset + tune.rpm_per_speed * v_ego + tune.rpm_per_throttle * throttle, tune.rpm_idle)
 
+  def update_standstill_hold(self, CC, CS):
+    # the driver's gas pauses openpilot longitudinal
+    if not CC.longActive or CS.resume_button:
+      self.stopped_frames = 0
+      self.standstill_hold = False
+    elif not self.standstill_hold:
+      stopped = CS.out.standstill and CC.actuators.longControlState == LongCtrlState.stopping
+      self.stopped_frames = self.stopped_frames + 1 if stopped else 0
+      self.standstill_hold = self.stopped_frames >= STANDSTILL_HOLD_FRAMES
+
   def create_camera_copies(self, CS):
     can_sends = []
 
@@ -198,6 +213,9 @@ class CarController(CarControllerBase):
     # *** longitudinal ***
     if len(CC.orientationNED) == 3:
       self.pitch.update(CC.orientationNED[1])
+
+    if self.CP.openpilotLongitudinalControl:
+      self.update_standstill_hold(CC, CS)
 
     if self.CP.openpilotLongitudinalControl and self.frame % LONG_STEP == 0:
       if CC.longActive:
