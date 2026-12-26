@@ -118,6 +118,9 @@ class Car:
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
       self.CP.safetyConfigs = [safety_config]
 
+    if controller_available:
+      self.CI.CC.combine_with_stock_acc = self.params.get_bool("CombineWithStockAcc")
+
     if self.CP.secOcRequired:
       # Copy user key if available
       try:

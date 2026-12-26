@@ -371,6 +371,7 @@ class CarControllerBase(ABC):
     self.CP = CP
     self.frame = 0
     self.secoc_key: bytes = b"00" * 16
+    self.combine_with_stock_acc = False  # with openpilot longitudinal, combine it with the car's own ACC, where that stays on
 
   @abstractmethod
   def update(self, CC: structs.CarControl, CS: CarStateBase, now_nanos: int) -> tuple[structs.CarControl.Actuators, list[CanData]]:

@@ -257,7 +257,8 @@ class CarController(CarControllerBase):
         # limit min and max values
         self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, self.throttle_max(CS.out.vEgo)))
         self.cruise_brake = int(np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX))
-        self.combine_with_eyesight(CS)
+        if self.combine_with_stock_acc:
+          self.combine_with_eyesight(CS)
         apply_rpm = int(round(self.compute_rpm(self.cruise_throttle, CS.out.vEgo)))
         self.cruise_rpm = int(np.clip(apply_rpm, CarControllerParams.RPM_MIN, CarControllerParams.RPM_MAX))
       else:

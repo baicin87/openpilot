@@ -470,6 +470,7 @@ class TestSubaruCombinesWithEyeSight(unittest.TestCase):
 
   def setUp(self):
     self.car = SubaruLong()
+    self.car.CI.CC.combine_with_stock_acc = True
     self.packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
     self._eyesight()  # the parser drops the first messages
 
@@ -492,6 +493,17 @@ class TestSubaruCombinesWithEyeSight(unittest.TestCase):
   def _engage(self, accel, v_ego=15., **eyesight):
     self._step(accel, v_ego, long_active=False, **eyesight)
     return self._step(accel, v_ego, **eyesight)
+
+  def test_off_by_default(self):
+    assert not SubaruLong().CI.CC.combine_with_stock_acc
+    self.car.CI.CC.combine_with_stock_acc = False
+    alone = self._alone(0.5)
+    self._engage(0.5)
+    for eyesight in ({"throttle": 2000}, {"brake": 200}):
+      out = self._step(0.5, **eyesight)
+      assert out.brake == 0
+      self.assertAlmostEqual(out.throttle, alone.throttle, delta=5)
+      assert not self.car.CI.CC.limited_by_eyesight
 
   def test_lower_throttle(self):
     alone = self._alone(0.5)
