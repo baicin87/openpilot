@@ -461,3 +461,124 @@ class TestSubaruSetSpeed(unittest.TestCase):
         CS = CI.update([(i * round(DT_CTRL * 1e9), [CanData(*dash)])])
       self.assertAlmostEqual(CS.cruiseState.speed, speed, places=4)
       self.assertAlmostEqual(CS.cruiseState.speedCluster, 50 / 3.6, places=4)  # what the screen shows
+
+
+class TestSubaruCombinesWithEyeSight(unittest.TestCase):
+  """EyeSight's own ACC runs behind openpilot longitudinal: the more cautious of the two drives."""
+  INACTIVE = CarControllerParams.THROTTLE_INACTIVE
+  ENGINE_BRAKE = CarControllerParams.THROTTLE_ENGINE_BRAKE
+
+  def setUp(self):
+    self.car = SubaruLong()
+    self.packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
+    self._eyesight()  # the parser drops the first messages
+
+  def _eyesight(self, throttle=4000, brake=0, brake_active=None, active=True, soft_disable=False, fault=False):
+    self.car.t += round(DT_CTRL * 1e9)
+    msgs = [
+      self.packer.make_can_msg("ES_Brake", 2, {"Cruise_Activated": active, "Brake_Pressure": brake,
+                                                   "Cruise_Brake_Active": brake > 0 if brake_active is None else brake_active}),
+      self.packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": throttle, "Cruise_Soft_Disable": soft_disable, "Cruise_Fault": fault}),
+    ]
+    self.car.CI.update([(self.car.t, [CanData(*m) for m in msgs])])
+
+  def _step(self, accel, v_ego=15., a_ego=None, long_active=True, seconds=0.05, **eyesight):
+    self._eyesight(**eyesight)
+    return self.car.step(accel, v_ego, a_ego, long_active=long_active, seconds=seconds)
+
+  def _alone(self, accel, v_ego=15.):
+    return SubaruLong().engage(accel, v_ego)
+
+  def _engage(self, accel, v_ego=15., **eyesight):
+    self._step(accel, v_ego, long_active=False, **eyesight)
+    return self._step(accel, v_ego, **eyesight)
+
+  def test_lower_throttle(self):
+    alone = self._alone(0.5)
+    out = self._engage(0.5)
+    assert (out.throttle, out.brake) == (alone.throttle, 0)
+    out = self._step(0.5, throttle=alone.throttle - 200)
+    assert out.throttle == alone.throttle - 200 and out.brake == 0 and out.rpm < alone.rpm
+
+  def test_eyesight_never_adds_throttle(self):
+    for accel in (-2., -0.3, 0., 0.5):
+      assert self._engage(accel, throttle=5400).throttle == self._alone(accel).throttle
+
+  def test_stays_within_the_limits(self):
+    # panda drops any message outside of them, instead of limiting it
+    for throttle in (0, 500, 8191):
+      for brake in (0, 60, 65535):
+        self._engage(0.5)
+        out = self._step(0.5, throttle=throttle, brake=brake)
+        assert CarControllerParams.THROTTLE_MIN <= out.throttle <= CarControllerParams.THROTTLE_MAX_V[-1]
+        assert CarControllerParams.BRAKE_MIN <= out.brake <= CarControllerParams.BRAKE_MAX
+
+  def test_stronger_brake(self):
+    alone = self._alone(-1.5).brake
+    assert self._engage(-1.5, brake=alone - 50).brake == alone
+    assert self._step(-1.5, brake=alone + 50).brake == alone + 50
+    assert self._step(0.5, brake=60).brake == 60
+    assert self._step(0.5, brake=1000).brake == CarControllerParams.BRAKE_MAX
+    # the pressure alone isn't a request, it also moves while EyeSight gets ready for AEB
+    assert self._step(0.5, brake=200, brake_active=False).brake == 0
+
+  def test_brake_lights(self):
+    self._engage(0.5, brake=CarControllerParams.BRAKE_LIGHTS_ON)
+    assert self.car.brake_lights
+
+  def test_never_gas_and_brake_together(self):
+    # its throttle can still be high when it starts to brake
+    assert self._engage(0.5, throttle=4000, brake=20).throttle == self.INACTIVE
+    assert self._step(0.5, throttle=self.ENGINE_BRAKE, brake=20).throttle == self.ENGINE_BRAKE
+    assert self._step(-1.5, throttle=4000).throttle == self.ENGINE_BRAKE
+
+  def test_waits_for_its_throttle_to_catch_up(self):
+    alone = self._alone(0.5).throttle
+    for restart in ({"active": False}, {"soft_disable": True}, {"long_active": False}):
+      self._engage(0.5)
+      assert self._step(0.5, throttle=2000).throttle == 2000
+      self._step(0.5, throttle=self.INACTIVE, **restart)
+      for throttle in (self.INACTIVE, 2000, alone - 10):
+        self.assertAlmostEqual(self._step(0.5, throttle=throttle).throttle, alone, delta=5)
+      self._step(0.5, throttle=alone + 50)
+      assert self._step(0.5, throttle=2000).throttle == 2000
+
+  def test_inactive_throttle_is_not_catching_up(self):
+    self._engage(-1.5, throttle=self.INACTIVE)
+    assert self._step(0.5, throttle=self.INACTIVE + 50).throttle > self.INACTIVE + 50
+
+  def test_braking_counts_as_catching_up(self):
+    # or openpilot would accelerate as soon as EyeSight stops braking
+    self._engage(0.5, throttle=self.INACTIVE)
+    self._step(0.5, throttle=self.ENGINE_BRAKE, brake=60)
+    assert self._step(0.5, throttle=2000).throttle == 2000
+
+  def test_ignores_it_while_it_is_not_driving(self):
+    alone = self._alone(0.5)
+    for off in ({"active": False}, {"soft_disable": True}, {"fault": True}):
+      self._engage(0.5)
+      out = self._step(0.5, throttle=2000, brake=200, **off)
+      self.assertAlmostEqual(out.throttle, alone.throttle, delta=5)
+      assert out.brake == 0
+
+  def test_nothing_while_openpilot_is_not_driving(self):
+    out = self._step(0.5, long_active=False, throttle=2000, brake=200)
+    assert (out.throttle, out.brake) == (self.INACTIVE, 0)
+
+  def test_openpilot_does_not_push_against_it(self):
+    self._engage(0.5)
+    for eyesight in ({"throttle": 2000}, {"brake": 60}):
+      self._step(0.5, **eyesight)
+      self._step(0.5, a_ego=-0.5, seconds=5, **eyesight)
+      assert self.car.CI.CC.long_pid.i < 0.05
+    self._engage(-1.)
+    self._step(-1., brake=300)
+    self._step(-1., a_ego=-2., seconds=5, brake=300)
+    assert self.car.CI.CC.long_pid.i < 0.05
+    # on its own it does, also right after EyeSight has stopped
+    self._engage(0.5)
+    self._step(0.5, throttle=2000)
+    self._step(0.5, active=False)
+    assert not self.car.CI.CC.limited_by_eyesight
+    self._step(0.5, a_ego=0., seconds=2)
+    assert self.car.CI.CC.long_pid.i > 0.1

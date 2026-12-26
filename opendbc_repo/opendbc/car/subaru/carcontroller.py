@@ -82,6 +82,8 @@ class CarController(CarControllerBase):
     self.cruise_rpm = CarControllerParams.RPM_MIN
     self.cruise_brake = CarControllerParams.BRAKE_MIN
     self.brake_lights = False
+    self.eyesight_ready = False
+    self.limited_by_eyesight = False
     self.stopped_frames = 0
     self.standstill_hold = False
 
@@ -129,7 +131,7 @@ class CarController(CarControllerBase):
     # slowly forget large temporary errors
     self.long_pid.i -= ACCEL_PID_UNWIND * float(np.sign(self.long_pid.i))
     # don't ask for more of what is already at its limit
-    at_limit = (error > 0 and self.cruise_throttle >= self.throttle_max(CS.out.vEgo)) or \
+    at_limit = (error > 0 and (self.limited_by_eyesight or self.cruise_throttle >= self.throttle_max(CS.out.vEgo))) or \
                (error < 0 and self.cruise_brake >= CarControllerParams.BRAKE_MAX)
     return float(self.long_pid.update(error, speed=CS.out.vEgo, feedforward=accel, freeze_integrator=at_limit or CS.out.standstill))
 
@@ -146,6 +148,30 @@ class CarController(CarControllerBase):
     tune = self.long_tune
     throttle = max(throttle, CarControllerParams.THROTTLE_INACTIVE)  # EyeSight doesn't lower it any further when braking
     return max(tune.rpm_offset + tune.rpm_per_speed * v_ego + tune.rpm_per_throttle * throttle, tune.rpm_idle)
+
+  def combine_with_eyesight(self, CS):
+    """EyeSight's own ACC is a second opinion, the more cautious of the two drives: the stronger brake and the lower throttle."""
+    self.limited_by_eyesight = False
+    # it also stops by itself in very tight turns, for a moment
+    if not CS.es_brake_msg["Cruise_Activated"] or CS.es_distance_msg["Cruise_Soft_Disable"] or CS.es_distance_msg["Cruise_Fault"]:
+      self.eyesight_ready = False
+      return
+
+    eyesight_throttle = max(int(CS.es_distance_msg["Cruise_Throttle"]), CarControllerParams.THROTTLE_MIN)
+    eyesight_brake = min(int(CS.es_brake_msg["Brake_Pressure"]), CarControllerParams.BRAKE_MAX) if CS.es_brake_msg["Cruise_Brake_Active"] else 0
+
+    # each time it starts again its throttle climbs from inactive: that isn't caution, wait until it has caught up or brakes
+    if eyesight_brake > 0 or (eyesight_throttle > CarControllerParams.THROTTLE_INACTIVE and eyesight_throttle >= self.cruise_throttle):
+      self.eyesight_ready = True
+
+    throttle, brake = self.cruise_throttle, max(self.cruise_brake, eyesight_brake)
+    if self.eyesight_ready:
+      throttle = min(throttle, eyesight_throttle)
+    if brake > 0:
+      throttle = min(throttle, CarControllerParams.THROTTLE_INACTIVE)  # its throttle can take a second to come down
+
+    self.limited_by_eyesight = throttle < self.cruise_throttle or brake > self.cruise_brake
+    self.cruise_throttle, self.cruise_brake = throttle, brake
 
   def update_standstill_hold(self, CC, CS):
     # the driver's gas pauses openpilot longitudinal
@@ -230,13 +256,16 @@ class CarController(CarControllerBase):
 
         # limit min and max values
         self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, self.throttle_max(CS.out.vEgo)))
+        self.cruise_brake = int(np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX))
+        self.combine_with_eyesight(CS)
         apply_rpm = int(round(self.compute_rpm(self.cruise_throttle, CS.out.vEgo)))
         self.cruise_rpm = int(np.clip(apply_rpm, CarControllerParams.RPM_MIN, CarControllerParams.RPM_MAX))
-        self.cruise_brake = int(np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX))
       else:
         self.long_pid.reset()
         self.a_ego.x = CS.out.aEgo
         self.braking = False
+        self.eyesight_ready = False
+        self.limited_by_eyesight = False
         self.cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
         self.cruise_rpm = CarControllerParams.RPM_MIN
         self.cruise_brake = CarControllerParams.BRAKE_MIN
