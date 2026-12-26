@@ -447,3 +447,17 @@ class TestSubaruCameraCopies(unittest.TestCase):
       assert all(m["Brake"] == brake_pedal for m in brake_status)
       if pedal:
         assert all(m["Throttle_Combo"] == pedal for m in throttle)
+
+
+class TestSubaruSetSpeed(unittest.TestCase):
+  def test_drives_at_eyesight_speed(self):
+    dash = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt]).make_can_msg("ES_DashStatus", 2, {"Cruise_Set_Speed": 50})
+    for alpha_long, speed in ((True, 50 / 3.6 - LONG_TUNES[CAR.SUBARU_IMPREZA_2020].set_speed_offset), (False, 50 / 3.6)):
+      CarInterface = interfaces[CAR.SUBARU_IMPREZA_2020]
+      CI = CarInterface(CarInterface.get_params(CAR.SUBARU_IMPREZA_2020, dict.fromkeys(range(7), {}), [], alpha_long=alpha_long,
+                                                is_release=False, docs=False))
+      assert CI.update([(0, [])]).cruiseState.speed == 0  # not set yet
+      for i in range(1, 3):
+        CS = CI.update([(i * round(DT_CTRL * 1e9), [CanData(*dash)])])
+      self.assertAlmostEqual(CS.cruiseState.speed, speed, places=4)
+      self.assertAlmostEqual(CS.cruiseState.speedCluster, 50 / 3.6, places=4)  # what the screen shows

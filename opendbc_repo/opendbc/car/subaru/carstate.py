@@ -3,7 +3,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.subaru.values import DBC, CanBus, SubaruFlags
+from opendbc.car.subaru.values import DBC, LONG_TUNES, CanBus, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
 
 
@@ -117,6 +117,11 @@ class CarState(CarStateBase):
     if (self.CP.flags & SubaruFlags.PREGLOBAL and cp.vl["Dash_State2"]["UNITS"] == 1) or \
        (not (self.CP.flags & SubaruFlags.PREGLOBAL) and cp.vl["Dashlights"]["UNITS"] == 1):
       ret.cruiseState.speed *= CV.MPH_TO_KPH
+
+    if self.CP.openpilotLongitudinalControl:
+      # drive at the same speed as EyeSight, or the two would keep correcting each other
+      ret.cruiseState.speedCluster = ret.cruiseState.speed
+      ret.cruiseState.speed = max(ret.cruiseState.speed - LONG_TUNES[self.CP.carFingerprint].set_speed_offset, 0.)
 
     ret.seatbeltUnlatched = cp.vl["Dashlights"]["SEATBELT_FL"] == 1
     ret.doorOpen = any([cp.vl["BodyInfo"]["DOOR_OPEN_RR"],

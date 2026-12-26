@@ -295,6 +295,7 @@ class LongTune:
   rpm_per_throttle: float
   throttle_cruise_bp: list[int]  # the camera's Cruise_Throttle
   throttle_cruise: list[int]     # what the engine reports back for it, Throttle_Cruise
+  set_speed_offset: float        # m/s, how much slower than the set speed EyeSight drives
 
 
 # Cars with openpilot longitudinal. Each engine needs its own tune
@@ -313,6 +314,7 @@ LONG_TUNES = {
     # few samples at 3200, EyeSight almost never asks for more
     throttle_cruise_bp=[808, 1818, 2000, 2200, 2400, 2600, 2800, 3000, 3100, 3200],
     throttle_cruise=[0, 2, 15, 21, 28, 42, 54, 66, 76, 100],
+    set_speed_offset=0.6,  # 2.1 km/h, the same from 30 to 110 km/h
   ),
 }
 
