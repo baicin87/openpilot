@@ -172,7 +172,6 @@ def create_es_dashstatus(packer, frame, dashstatus_msg, enabled, long_enabled, l
     values["Car_Follow"] = int(lead_visible)
     values["Brake_Lights"] = brake_lights  # the camera doesn't know when openpilot brakes
 
-    values["PCB_Off"] = 1 # AEB is not preserved, so show the PCB_Off on dash
     values["LDW_Off"] = 0
     values["Cruise_Fault"] = 0
 

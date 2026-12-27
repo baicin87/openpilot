@@ -86,6 +86,9 @@ class CarController(CarControllerBase):
     self.limited_by_eyesight = False
     self.stopped_frames = 0
     self.standstill_hold = False
+    self.eyesight_drives = True
+    self.last_eyesight_counter = -1
+    self.op_counter = 0
 
   def update_steer_paused(self, lat_active, CS):
     angle = abs(CS.vdc_steering_angle)
@@ -131,7 +134,7 @@ class CarController(CarControllerBase):
     # slowly forget large temporary errors
     self.long_pid.i -= ACCEL_PID_UNWIND * float(np.sign(self.long_pid.i))
     # don't ask for more of what is already at its limit
-    at_limit = (error > 0 and (self.limited_by_eyesight or self.cruise_throttle >= self.throttle_max(CS.out.vEgo))) or \
+    at_limit = (error > 0 and (self.limited_by_eyesight or CS.out.stockFcw or CS.out.stockAeb or self.cruise_throttle >= self.throttle_max(CS.out.vEgo))) or \
                (error < 0 and self.cruise_brake >= CarControllerParams.BRAKE_MAX)
     return float(self.long_pid.update(error, speed=CS.out.vEgo, feedforward=accel, freeze_integrator=at_limit or CS.out.standstill))
 
@@ -182,6 +185,19 @@ class CarController(CarControllerBase):
       stopped = CS.out.standstill and CC.actuators.longControlState == LongCtrlState.stopping
       self.stopped_frames = self.stopped_frames + 1 if stopped else 0
       self.standstill_hold = self.stopped_frames >= STANDSTILL_HOLD_FRAMES
+
+  def update_eyesight_drives(self, CS):
+    """While the car's cruise is off, panda lets EyeSight's own gas, brake and rpm through instead of openpilot's."""
+    counter = int(CS.es_status_msg["COUNTER"])
+    if counter == self.last_eyesight_counter:
+      return
+    self.last_eyesight_counter = counter
+
+    # carry on from its counter, so that the car sees no jump when openpilot takes over, nor when EyeSight does in an emergency
+    if self.eyesight_drives:
+      self.op_counter = counter + 1
+    # like panda, only change after the last message of EyeSight's group
+    self.eyesight_drives = not CS.out.cruiseState.enabled
 
   def create_camera_copies(self, CS):
     can_sends = []
@@ -242,6 +258,7 @@ class CarController(CarControllerBase):
 
     if self.CP.openpilotLongitudinalControl:
       self.update_standstill_hold(CC, CS)
+      self.update_eyesight_drives(CS)
 
     if self.CP.openpilotLongitudinalControl and self.frame % LONG_STEP == 0:
       if CC.longActive:
@@ -297,7 +314,8 @@ class CarController(CarControllerBase):
     else:
       if self.frame % 10 == 0:
         can_sends.append(subarucan.create_es_dashstatus(self.packer, self.frame // 10, CS.es_dashstatus_msg, CC.enabled,
-                                                        self.CP.openpilotLongitudinalControl, CC.longActive, hud_control.leadVisible, CS.brake_lights))
+                                                        self.CP.openpilotLongitudinalControl and not self.eyesight_drives, CC.longActive,
+                                                        hud_control.leadVisible, CS.brake_lights))
 
         can_sends.append(subarucan.create_es_lkas_state(self.packer, self.frame // 10, CS.es_lkas_state_msg, CC.enabled, hud_control.visualAlert,
                                                         hud_control.leftLaneVisible, hud_control.rightLaneVisible,
@@ -307,15 +325,16 @@ class CarController(CarControllerBase):
           can_sends.append(subarucan.create_es_infotainment(self.packer, self.frame // 10, CS.es_infotainment_msg, hud_control.visualAlert))
 
       if self.CP.openpilotLongitudinalControl:
-        if self.frame % LONG_STEP == 0:
-          can_sends.append(subarucan.create_es_status(self.packer, self.frame // LONG_STEP, CS.es_status_msg,
+        if self.frame % LONG_STEP == 0 and not self.eyesight_drives:
+          can_sends.append(subarucan.create_es_status(self.packer, self.op_counter, CS.es_status_msg,
                                                       self.CP.openpilotLongitudinalControl, CC.longActive, self.cruise_rpm))
 
-          can_sends.append(subarucan.create_es_brake(self.packer, self.frame // LONG_STEP, CS.es_brake_msg,
+          can_sends.append(subarucan.create_es_brake(self.packer, self.op_counter, CS.es_brake_msg,
                                                      self.CP.openpilotLongitudinalControl, CC.longActive, self.cruise_brake, self.brake_lights))
 
-          can_sends.append(subarucan.create_es_distance(self.packer, self.frame // LONG_STEP, CS.es_distance_msg, 0, pcm_cancel_cmd,
+          can_sends.append(subarucan.create_es_distance(self.packer, self.op_counter, CS.es_distance_msg, 0, pcm_cancel_cmd,
                                                         self.CP.openpilotLongitudinalControl, self.cruise_brake > 0, self.cruise_throttle))
+          self.op_counter += 1
 
         can_sends.extend(self.create_camera_copies(CS))
       else:

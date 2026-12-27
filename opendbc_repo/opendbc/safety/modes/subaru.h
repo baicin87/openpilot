@@ -48,9 +48,9 @@
   {MSG_SUBARU_ES_Distance, (alt_bus), 8, .check_relay = false}, \
 
 #define SUBARU_LONG_TX_MSGS() \
-  {MSG_SUBARU_ES_Distance, SUBARU_MAIN_BUS, 8, .check_relay = true}, \
-  {MSG_SUBARU_ES_Brake,    SUBARU_MAIN_BUS, 8, .check_relay = true}, \
-  {MSG_SUBARU_ES_Status,   SUBARU_MAIN_BUS, 8, .check_relay = true}, \
+  {MSG_SUBARU_ES_Distance, SUBARU_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
+  {MSG_SUBARU_ES_Brake,    SUBARU_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
+  {MSG_SUBARU_ES_Status,   SUBARU_MAIN_BUS, 8, .check_relay = true, .disable_static_blocking = true}, \
   /* openpilot's copies for the camera, which no longer gets the car's own */ \
   {MSG_SUBARU_Brake_Status, SUBARU_CAM_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_Throttle,     SUBARU_CAM_BUS, 8, .check_relay = true}, \
@@ -61,6 +61,12 @@
   {.msg = {{MSG_SUBARU_Wheel_Speeds,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_Brake_Status,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_CruiseControl,   (alt_bus),       8, 20U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+
+// Only with openpilot longitudinal: what decides when EyeSight's own commands go through, see subaru_rx_hook
+#define SUBARU_EYESIGHT_RX_CHECKS()                                                                                                              \
+  {.msg = {{MSG_SUBARU_ES_LKAS_State,   SUBARU_CAM_BUS,  8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+  {.msg = {{MSG_SUBARU_ES_Brake,        SUBARU_CAM_BUS,  8, 20U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+  {.msg = {{MSG_SUBARU_ES_Status,       SUBARU_CAM_BUS,  8, 20U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
 // The copies for the camera are built from the last message openpilot parsed, so during a quick pedal movement they are
 // a few messages behind. Accept any value the car sent in the last SUBARU_PEDAL_HISTORY_LEN messages.
@@ -139,6 +145,34 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
     safety.subaru_throttle_pedal[safety.subaru_throttle_pedal_idx] = msg->data[4];
     safety.subaru_throttle_pedal_idx = (safety.subaru_throttle_pedal_idx + 1U) % SUBARU_PEDAL_HISTORY_LEN;
   }
+
+  // With openpilot longitudinal, EyeSight's gas, brake and rpm still go through in place of openpilot's:
+  // - always while the car's cruise is off, the car is then as stock
+  // - during an emergency while it's on. EyeSight starts to brake with the collision warning, before AEB_Status is set
+  if (msg_matches(msg, MSG_SUBARU_ES_LKAS_State, SUBARU_CAM_BUS)) {
+    const uint8_t alert_msg = (msg->data[1] >> 4) & 0x7U;
+    const uint8_t alert = msg->data[4] & 0x1FU;
+    // FCW beeps, pre-collision alert and pre-collision braking
+    safety.subaru_collision_warning = (alert == 1U) || (alert == 2U) || (alert == 5U) || (alert_msg == 6U);
+  }
+
+  if (msg_matches(msg, MSG_SUBARU_ES_Brake, SUBARU_CAM_BUS)) {
+    const int eyesight_brake = (int)GET_BYTES_LE(msg, 2, 2);
+    const bool aeb = (msg->data[4] & 0xFU) != 0U;
+    const bool emergency = aeb || safety.subaru_collision_warning;
+    if (safety.subaru_emergency) {
+      // don't let go of the brakes as soon as the warning ends
+      safety.subaru_emergency = emergency || (eyesight_brake > safety.subaru_last_op_brake);
+    } else {
+      safety.subaru_emergency = emergency && (eyesight_brake > 0) && (eyesight_brake >= safety.subaru_last_op_brake);
+    }
+  }
+
+  // EyeSight sends ES_Brake, ES_Distance and ES_Status together, in this order and with the same counter.
+  // Only change after the last one, so that the car never gets a mix of EyeSight's and openpilot's
+  if (msg_matches(msg, MSG_SUBARU_ES_Status, SUBARU_CAM_BUS)) {
+    safety.subaru_fwd_eyesight = !safety.cruise_engaged_prev || safety.subaru_emergency;
+  }
 }
 
 static bool subaru_tx_hook(const CANPacket_t *msg) {
@@ -178,14 +212,18 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
 
   // check es_brake brake_pressure limits
   if (msg->addr == MSG_SUBARU_ES_Brake) {
-    int es_brake_pressure = GET_BYTES_LE(msg, 2, 2);
-    violation = longitudinal_brake_checks(es_brake_pressure, SUBARU_LONG_LIMITS);
+    const int es_brake_pressure = (int)GET_BYTES_LE(msg, 2, 2);
+    const bool aeb = (msg->data[4] & 0xFU) != 0U;  // only EyeSight can ask for it
+    violation = longitudinal_brake_checks(es_brake_pressure, SUBARU_LONG_LIMITS) || aeb;
+    // kept up to date during an emergency too, to know when openpilot can take over again
+    safety.subaru_last_op_brake = violation ? 0 : es_brake_pressure;
+    violation = violation || safety.subaru_fwd_eyesight;
   }
 
   // check es_status transmission_rpm limits
   if (msg->addr == MSG_SUBARU_ES_Status) {
     int transmission_rpm = GET_BYTES_LE(msg, 2, 2) & 0x1FFFU;
-    violation = longitudinal_transmission_rpm_checks(transmission_rpm, SUBARU_LONG_LIMITS);
+    violation = longitudinal_transmission_rpm_checks(transmission_rpm, SUBARU_LONG_LIMITS) || safety.subaru_fwd_eyesight;
   }
 
   // check es_distance cruise_throttle limits
@@ -196,7 +234,7 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
     if (safety_setup.subaru_longitudinal) {
       // openpilot never asks for the parking brake
       const bool cruise_epb = GET_BIT(msg, 38U);
-      violation = longitudinal_gas_checks((int)cruise_throttle, SUBARU_LONG_LIMITS) || cruise_epb;
+      violation = longitudinal_gas_checks((int)cruise_throttle, SUBARU_LONG_LIMITS) || cruise_epb || safety.subaru_fwd_eyesight;
     } else {
       // If openpilot is not controlling long, only allow ES_Distance for cruise cancel requests,
       // (when Cruise_Cancel is true, and Cruise_Throttle is inactive)
@@ -218,6 +256,18 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
   }
 
   return tx;
+}
+
+static bool subaru_fwd_hook(int bus_num, int addr) {
+  bool block_msg = false;
+
+  if (safety_setup.subaru_longitudinal && ((unsigned int)bus_num == SUBARU_CAM_BUS)) {
+    const uint32_t es_addr = (uint32_t)addr;
+    const bool is_long_msg = (es_addr == MSG_SUBARU_ES_Brake) || (es_addr == MSG_SUBARU_ES_Distance) || (es_addr == MSG_SUBARU_ES_Status);
+    block_msg = is_long_msg && !safety.subaru_fwd_eyesight;
+  }
+
+  return block_msg;
 }
 
 static safety_config subaru_init(uint16_t param) {
@@ -257,7 +307,11 @@ static safety_config subaru_init(uint16_t param) {
     static const RxCheck subaru_rx_checks[] = {
       SUBARU_COMMON_RX_CHECKS(SUBARU_MAIN_BUS)
     };
-    ret = safety_setup.subaru_longitudinal ? BUILD_SAFETY_CFG(subaru_rx_checks, SUBARU_GEN1_LONG_TX_MSGS) : \
+    static const RxCheck subaru_long_rx_checks[] = {
+      SUBARU_COMMON_RX_CHECKS(SUBARU_MAIN_BUS)
+      SUBARU_EYESIGHT_RX_CHECKS()
+    };
+    ret = safety_setup.subaru_longitudinal ? BUILD_SAFETY_CFG(subaru_long_rx_checks, SUBARU_GEN1_LONG_TX_MSGS) : \
                                              BUILD_SAFETY_CFG(subaru_rx_checks, SUBARU_TX_MSGS);
   }
   return ret;
@@ -267,6 +321,7 @@ static const safety_hooks subaru_hooks = {
   .init = subaru_init,
   .rx = subaru_rx_hook,
   .tx = subaru_tx_hook,
+  .fwd = subaru_fwd_hook,
   .get_counter = subaru_get_counter,
   .get_checksum = subaru_get_checksum,
   .compute_checksum = subaru_compute_checksum,

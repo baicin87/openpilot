@@ -22,7 +22,7 @@ DESCRIPTIONS = {
   ),
   "CombineWithStockAcc": tr_noop(
     "EyeSight's own cruise control stays on behind openpilot. When enabled, the more cautious of the two drives: " +
-    "the stronger brake and the lower gas. When disabled, only openpilot does. EyeSight's emergency braking is off in both cases."
+    "the stronger brake and the lower gas. When disabled, only openpilot does. EyeSight's emergency braking doesn't depend on this setting."
   ),
   "LongitudinalPersonality": tr_noop(
     "Standard is recommended. Aggressive follows closer, with firmer gas and braking. " +

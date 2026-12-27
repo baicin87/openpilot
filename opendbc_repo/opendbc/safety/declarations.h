@@ -344,6 +344,10 @@ typedef struct {
   uint8_t subaru_throttle_pedal_idx;
   bool subaru_brake_pedal[SUBARU_PEDAL_HISTORY_LEN];
   uint8_t subaru_brake_pedal_idx;
+  int subaru_last_op_brake;
+  bool subaru_collision_warning;
+  bool subaru_emergency;
+  bool subaru_fwd_eyesight;
 
   bool volkswagen_set_button_prev;
   bool volkswagen_resume_button_prev;

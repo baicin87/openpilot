@@ -147,6 +147,7 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
   def setUp(self):
     super().setUp()
     self.copy_packer = common.CANPackerSafety(self.DBC)  # its own counters, the copies are not the car's messages
+    self.eyesight_packer = common.CANPackerSafety(self.DBC)
 
   def _send_gas_msg(self, gas):
     return self.packer.make_can_msg_safety("ES_Distance", SUBARU_MAIN_BUS, {"Cruise_Throttle": gas})
@@ -231,6 +232,120 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
     self._rx(self._user_gas_msg(100))
     self.assertFalse(self._tx(self._throttle_copy_msg(0)))
     self.assertTrue(self._tx(self._throttle_copy_msg(10)))
+
+  def _eyesight(self, brake=0, aeb_status=0, alert=None, alert_msg=0, cruise=None):
+    """One group of EyeSight's messages, in its order. Returns which ones reached the car: like panda, forward first, then read."""
+    if cruise is not None:
+      self._rx(self._pcm_status_msg(cruise))
+    if alert is not None:
+      self.assertTrue(self._rx(self.eyesight_packer.make_can_msg_safety("ES_LKAS_State", SUBARU_CAM_BUS,
+                                                                       {"LKAS_Alert": alert, "LKAS_Alert_Msg": alert_msg})))
+    forwarded = []
+    for name, values in (("ES_Brake", {"Brake_Pressure": brake, "AEB_Status": aeb_status}), ("ES_Distance", {}), ("ES_Status", {})):
+      msg = self.eyesight_packer.make_can_msg_safety(name, SUBARU_CAM_BUS, values)
+      forwarded.append(self.safety.safety_fwd_hook(SUBARU_CAM_BUS, msg.addr) == SUBARU_MAIN_BUS)
+      self.assertTrue(self._rx(msg))
+    self.assertEqual(1, len(set(forwarded)), "the car got a mix of EyeSight's and openpilot's")
+    return forwarded[0]
+
+  def _openpilot_allowed(self, brake=0):
+    """Whether panda takes openpilot's gas, brake and rpm: always the opposite of EyeSight's going through."""
+    allowed = {self._tx(self._send_brake_msg(brake)), self._tx(self._send_gas_msg(self.INACTIVE_GAS)), self._tx(self._send_rpm_msg(self.MIN_RPM))}
+    self.assertEqual(1, len(allowed))
+    allowed = allowed.pop()
+    for addr in (SubaruMsg.ES_Brake, SubaruMsg.ES_Distance, SubaruMsg.ES_Status):
+      self.assertEqual(-1 if allowed else SUBARU_MAIN_BUS, self.safety.safety_fwd_hook(SUBARU_CAM_BUS, addr))
+    return allowed
+
+  def _engage(self, openpilot_brake=0):
+    self._eyesight(alert=0, cruise=True)
+    self.assertTrue(self._openpilot_allowed(openpilot_brake))
+
+  def test_eyesight_drives_while_cruise_is_off(self):
+    self._eyesight(cruise=False)
+    for controls_allowed in (True, False):  # panda looks at the car's cruise, not at openpilot
+      self.safety.set_controls_allowed(controls_allowed)
+      for brake, aeb_status in ((0, 0), (100, 0), (65535, 8)):
+        self.assertTrue(self._eyesight(brake=brake, aeb_status=aeb_status))
+        self.assertFalse(self._openpilot_allowed())
+
+  def test_openpilot_drives_while_cruise_is_on(self):
+    self._eyesight(cruise=False)
+    # the group on its way when cruise changes still belongs to the one who was driving
+    self.assertTrue(self._eyesight(cruise=True))
+    self.assertFalse(self._eyesight())
+    self.assertTrue(self._openpilot_allowed())
+    # also after openpilot disengages: it still has to send the cancel request
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._eyesight())
+    self.assertTrue(self._openpilot_allowed())
+    self.assertFalse(self._eyesight(cruise=False))
+    self.assertTrue(self._eyesight())
+
+  def test_acc_braking_is_not_an_emergency(self):
+    self._engage()
+    for brake in (1, 100, self.MAX_BRAKE, 65535):
+      for alert in (0, 9, 25):
+        self._eyesight(brake=brake, alert=alert)
+        self.assertTrue(self._openpilot_allowed())
+
+  def test_emergency(self):
+    for emergency in ({"alert": 1}, {"alert": 2}, {"alert": 5}, {"alert": 0, "alert_msg": 6}, {"aeb_status": 4}, {"aeb_status": 8}, {"aeb_status": 12}):
+      with self.subTest(emergency=emergency):
+        self._engage(openpilot_brake=100)
+        # an emergency without braking, or with less than openpilot's, changes nothing
+        for brake in (0, 99):
+          self._eyesight(brake=brake, **emergency)
+          self.assertTrue(self._openpilot_allowed(100))
+
+        self._eyesight(brake=100, **emergency)
+        self.assertFalse(self._openpilot_allowed(100))
+        # panda doesn't limit it, it's the car's own
+        self.assertTrue(self._eyesight(brake=65535, **emergency))
+        # no going back and forth while it lasts
+        self.assertTrue(self._eyesight(brake=0, **emergency))
+        self.assertFalse(self._openpilot_allowed(100))
+        # nor a sudden release when it ends
+        self._eyesight(brake=101, alert=0)
+        self.assertFalse(self._openpilot_allowed(100))
+        self._eyesight(brake=100)
+        self.assertTrue(self._openpilot_allowed(100))
+
+  def test_warning_without_braking(self):
+    self._engage(openpilot_brake=0)
+    self._eyesight(brake=0, alert=2)
+    self.assertTrue(self._openpilot_allowed(0))
+    self._eyesight(brake=1)
+    self.assertFalse(self._openpilot_allowed(0))
+
+  def test_emergency_goes_on_when_the_driver_brakes(self):
+    self._engage()
+    self._eyesight(brake=300, alert=2)
+    self.assertTrue(self._eyesight(brake=300, cruise=False))
+    self.assertTrue(self._eyesight(brake=80, aeb_status=8, alert=0))
+
+  def test_refused_brake_does_not_hold_back_an_emergency(self):
+    for controls_allowed, brake in ((True, self.MAX_BRAKE + 1), (False, 500)):
+      self._engage()
+      self.safety.set_controls_allowed(controls_allowed)
+      self.assertFalse(self._tx(self._send_brake_msg(brake)))
+      self._eyesight(brake=50, aeb_status=8)
+      self.assertTrue(self._eyesight(brake=50, aeb_status=8))
+      self._eyesight()
+
+  def test_openpilot_never_claims_an_emergency(self):
+    self._engage()
+    for aeb_status in range(16):
+      msg = self.packer.make_can_msg_safety("ES_Brake", SUBARU_MAIN_BUS, {"Brake_Pressure": 100, "AEB_Status": aeb_status})
+      self.assertEqual(aeb_status == 0, self._tx(msg))
+
+  def test_only_gas_brake_and_rpm_go_through(self):
+    self._eyesight(cruise=False)
+    self._eyesight()
+    for addr in (SubaruMsg.ES_LKAS, SubaruMsg.ES_DashStatus, SubaruMsg.ES_LKAS_State, SubaruMsg.ES_Infotainment):
+      self.assertEqual(-1, self.safety.safety_fwd_hook(SUBARU_CAM_BUS, addr))
+    for addr in (SubaruMsg.ES_Brake, SubaruMsg.ES_Distance, SubaruMsg.ES_Status):
+      self.assertEqual(SUBARU_CAM_BUS, self.safety.safety_fwd_hook(SUBARU_MAIN_BUS, addr))
 
 
 class TestSubaruGen2TorqueSafetyBase(TestSubaruTorqueSafetyBase):

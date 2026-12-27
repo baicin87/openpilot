@@ -145,6 +145,7 @@ class SubaruLong:
     self.CI.CS.out.vEgo = v_ego
     self.CI.CS.out.aEgo = accel if a_ego is None else a_ego
     self.CI.CS.out.standstill = v_ego == 0
+    self.CI.CS.out.cruiseState.enabled = True
     values = {}
     for _ in range(round(seconds / DT_CTRL)):
       self.t += round(DT_CTRL * 1e9)
@@ -430,6 +431,7 @@ class TestSubaruCameraCopies(unittest.TestCase):
       self.car.CI.update([(self.car.t, [CanData(*self.packer.make_can_msg("ES_Distance", 2, {"Cruise_EPB": 1})),
                                         CanData(*self.packer.make_can_msg("ES_Brake", 2, {"AEB_Status": 8, "Brake_Pressure": 300}))])])
     assert self.car.CI.CS.es_distance_msg["Cruise_EPB"] == 1 and self.car.CI.CS.es_brake_msg["AEB_Status"] == 8
+    self.car.CI.CS.out.cruiseState.enabled = True
     parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_Distance", 20), ("ES_Brake", 20)], 0)
     CC = structs.CarControl(enabled=True, longActive=True, orientationNED=[0., PITCH_OFFSET, 0.])
     for _ in range(20):
@@ -461,6 +463,96 @@ class TestSubaruSetSpeed(unittest.TestCase):
         CS = CI.update([(i * round(DT_CTRL * 1e9), [CanData(*dash)])])
       self.assertAlmostEqual(CS.cruiseState.speed, speed, places=4)
       self.assertAlmostEqual(CS.cruiseState.speedCluster, 50 / 3.6, places=4)  # what the screen shows
+
+
+class TestSubaruEyeSightTakesOver(unittest.TestCase):
+  """EyeSight's own gas, brake and rpm go through while the car's cruise is off, and in an emergency."""
+  LONG_MSGS = {0x220, 0x221, 0x222}
+
+  def setUp(self):
+    self.car = SubaruLong()
+    self.packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
+    self.counter = 0  # EyeSight's
+    self._run(cruise=False)
+
+  def _run(self, cruise, seconds=1., dash=None, alert=0, aeb_status=0, brake=0):
+    """Returns the counters of openpilot's gas, brake and rpm by address, and what the dash shows."""
+    counters: dict[int, list[int]] = {}
+    parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_DashStatus", 10)], 0)
+    for frame in range(round(seconds / DT_CTRL)):
+      self.car.t += round(DT_CTRL * 1e9)
+      msgs = [self.packer.make_can_msg("Wheel_Speeds", 0, dict.fromkeys(("FL", "FR", "RL", "RR"), 50.))]
+      if frame % 5 == 0:
+        self.counter = (self.counter + 1) % 16
+        msgs += [
+          self.packer.make_can_msg("CruiseControl", 0, {"Cruise_Activated": cruise}),
+          self.packer.make_can_msg("ES_Brake", 2, {"COUNTER": self.counter, "AEB_Status": aeb_status, "Brake_Pressure": brake}),
+          self.packer.make_can_msg("ES_Status", 2, {"COUNTER": self.counter}),
+        ]
+      if frame % 10 == 0:
+        msgs += [
+          self.packer.make_can_msg("ES_LKAS_State", 2, {"LKAS_Alert": alert}),
+          self.packer.make_can_msg("ES_DashStatus", 2, dash or {}),
+        ]
+      self.car.CI.update([(self.car.t, [CanData(*m) for m in msgs])])
+      CC = structs.CarControl(enabled=cruise, longActive=cruise, orientationNED=[0., PITCH_OFFSET, 0.])
+      CC.actuators.accel = 0.5
+      CC.actuators.longControlState = LongCtrlState.pid
+      can_sends = self.car.CI.apply(CC.as_reader(), self.car.t)[1]
+      parser.update([(self.car.t, [CanData(*m) for m in can_sends if m[2] == 0])])
+      for addr, dat, _ in can_sends:
+        if addr in self.LONG_MSGS:
+          counters.setdefault(addr, []).append(dat[1] & 0xF)
+    return counters, parser.vl["ES_DashStatus"]
+
+  def test_silent_while_cruise_is_off(self):
+    assert self._run(cruise=False)[0] == {}
+    assert self._run(cruise=True)[0].keys() == self.LONG_MSGS
+    assert self._run(cruise=False)[0] == {}
+
+  def test_counters_continue_from_eyesight(self):
+    # each time cruise goes on, and all three together
+    for i in range(5):
+      self._run(cruise=False, seconds=0.5 + i * 0.35)
+      last = self.counter
+      counters = self._run(cruise=True, seconds=3)[0]
+      assert counters.keys() == self.LONG_MSGS
+      for sent in counters.values():
+        assert (sent[0] - last) % 16 == 2  # the one between is EyeSight's, on its way when cruise went on
+        assert all((b - a) % 16 == 1 for a, b in zip(sent, sent[1:], strict=False))
+        assert abs((sent[-1] - self.counter + 8) % 16 - 8) <= 1
+
+  def test_counters_do_not_copy_eyesight_while_cruise_is_on(self):
+    # copying it would send duplicates and skip numbers, the two aren't in step
+    self._run(cruise=True, seconds=0.5)
+    last = self._run(cruise=True, seconds=0.5)[0][0x220][-1]
+    self.counter += 5
+    for sent in self._run(cruise=True)[0].values():
+      assert sent == [(last + 1 + i) % 16 for i in range(20)]
+
+  def test_dash_is_eyesights_while_cruise_is_off(self):
+    camera = {"Cruise_Fault": 1, "Brake_Lights": 1, "Cruise_State": 3, "LDW_Off": 1, "PCB_Off": 1}
+    openpilot = {"Cruise_Fault": 0, "Brake_Lights": 0, "Cruise_State": 0, "LDW_Off": 0, "PCB_Off": 1}
+    for cruise, expected in ((False, camera), (True, openpilot), (False, camera)):
+      dash = self._run(cruise, dash=camera)[1]
+      assert {s: dash[s] for s in expected} == expected
+
+  def test_dash_only_says_pre_collision_braking_is_off_when_it_is(self):
+    for cruise in (False, True):
+      dash = self._run(cruise)[1]
+      assert dash["COUNTER"] != 0 and dash["PCB_Off"] == 0
+
+  def test_openpilot_does_not_push_against_an_emergency(self):
+    pid = self.car.CI.CC.long_pid
+    for emergency in ({"alert": 2, "brake": 100}, {"aeb_status": 8, "brake": 300}):
+      self._run(cruise=False)
+      self._run(cruise=True, seconds=0.5)
+      before = pid.i
+      assert before > 0  # the car isn't accelerating as asked
+      self._run(cruise=True, seconds=2, **emergency)
+      assert pid.i <= before + 0.05  # it takes a message to know
+      self._run(cruise=True, seconds=2)
+      assert pid.i > before + 0.05
 
 
 class TestSubaruCombinesWithEyeSight(unittest.TestCase):
