@@ -349,6 +349,9 @@ typedef struct {
   bool subaru_emergency;
   bool subaru_fwd_eyesight;
 
+  bool subaru_brake_firm_press;
+  bool subaru_brake_light_touch;
+
   bool volkswagen_set_button_prev;
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;

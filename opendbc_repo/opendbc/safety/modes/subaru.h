@@ -25,6 +25,7 @@
 #define MSG_SUBARU_Throttle              0x40U
 #define MSG_SUBARU_Steering_Torque       0x119U
 #define MSG_SUBARU_Wheel_Speeds          0x13aU
+#define MSG_SUBARU_BodyInfo              0x3acU
 
 #define MSG_SUBARU_ES_LKAS               0x122U
 #define MSG_SUBARU_ES_Brake              0x220U
@@ -61,6 +62,7 @@
   {.msg = {{MSG_SUBARU_Wheel_Speeds,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_Brake_Status,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_CruiseControl,   (alt_bus),       8, 20U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+  {.msg = {{MSG_SUBARU_BodyInfo,        SUBARU_MAIN_BUS, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
 // Only with openpilot longitudinal: what decides when EyeSight's own commands go through, see subaru_rx_hook
 #define SUBARU_EYESIGHT_RX_CHECKS()                                                                                                              \
@@ -135,10 +137,16 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
   }
 
   if (msg_matches(msg, MSG_SUBARU_Brake_Status, alt_main_bus)) {
-    safety.brake_pressed = GET_BIT(msg, 62U);
-    safety.subaru_brake_pedal[safety.subaru_brake_pedal_idx] = safety.brake_pressed;
+    safety.subaru_brake_firm_press = GET_BIT(msg, 62U);
+    safety.subaru_brake_pedal[safety.subaru_brake_pedal_idx] = safety.subaru_brake_firm_press;
     safety.subaru_brake_pedal_idx = (safety.subaru_brake_pedal_idx + 1U) % SUBARU_PEDAL_HISTORY_LEN;
   }
+
+  // Brake_Status needs a firm press. BodyInfo has it from the slightest touch, but at a lower rate
+  if (msg_matches(msg, MSG_SUBARU_BodyInfo, SUBARU_MAIN_BUS)) {
+    safety.subaru_brake_light_touch = GET_BIT(msg, 54U);
+  }
+  safety.brake_pressed = safety.subaru_brake_firm_press || safety.subaru_brake_light_touch;
 
   if (msg_matches(msg, MSG_SUBARU_Throttle, SUBARU_MAIN_BUS)) {
     safety.gas_pressed = msg->data[4] != 0U;
