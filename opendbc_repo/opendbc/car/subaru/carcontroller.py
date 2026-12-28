@@ -46,6 +46,9 @@ CREEP_BRAKE_OFF_ACCEL = [0.1, 0.3]  # m/s^2
 
 THROTTLE_MAX_SPEED_MARGIN = 0.2  # m/s, panda reads up to 0.08 less than vEgo in the logs
 
+# These don't have the messages, or have EyeSight turned off
+NO_LONG_REQUESTS = SubaruFlags.PREGLOBAL | SubaruFlags.HYBRID | SubaruFlags.DISABLE_EYESIGHT
+
 LONG_STEP = 5  # frames between longitudinal commands, 20 Hz like EyeSight
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * LONG_STEP  # m/s^2 per command, same rate as toyota
 
@@ -176,6 +179,33 @@ class CarController(CarControllerBase):
     self.limited_by_eyesight = throttle < self.cruise_throttle or brake > self.cruise_brake
     self.cruise_throttle, self.cruise_brake = throttle, brake
 
+  def update_long_requests(self, CC, CS, op_throttle, op_brake):
+    """What openpilot and EyeSight ask for and which of the two goes to the car, as it is: nothing here changes what is sent."""
+    def gas(throttle):
+      return float(np.clip((throttle - CarControllerParams.THROTTLE_INACTIVE) /
+                           (CarControllerParams.THROTTLE_MAX_V[-1] - CarControllerParams.THROTTLE_INACTIVE), 0., 1.))
+
+    requests = structs.CarOutput.LongRequests.new_message()
+    requests.stockAebUnavailable = bool(CS.es_dashstatus_msg["PCB_Off"] or CS.es_dashstatus_msg["Cruise_Fault"])
+    requests.openpilot.used = self.CP.openpilotLongitudinalControl
+    requests.stock.used = self.combine_with_stock_acc or not self.CP.openpilotLongitudinalControl
+
+    if self.CP.openpilotLongitudinalControl and CC.longActive:
+      requests.source = "stock" if self.limited_by_eyesight else "openpilot"
+      requests.openpilot.gas = gas(op_throttle)
+      requests.openpilot.brake = op_brake / CarControllerParams.BRAKE_MAX
+    elif not self.CP.openpilotLongitudinalControl and CS.out.cruiseState.enabled:
+      requests.source = "stock"
+
+    eyesight_brake = min(CS.es_brake_msg["Brake_Pressure"] / CarControllerParams.BRAKE_MAX, 1.)
+    if (CS.out.stockAeb or CS.out.stockFcw) and eyesight_brake > 0 and CS.es_brake_msg["Brake_Pressure"] >= op_brake:
+      requests.source = "stock"  # like panda, an emergency goes to the car with any settings, even with cruise off
+      requests.stock.brake = eyesight_brake
+    elif requests.stock.used and requests.source != "none" and CS.es_brake_msg["Cruise_Activated"]:
+      requests.stock.gas = gas(CS.es_distance_msg["Cruise_Throttle"])
+      requests.stock.brake = eyesight_brake if CS.es_brake_msg["Cruise_Brake_Active"] else 0.
+    self.long_requests = requests
+
   def update_standstill_hold(self, CC, CS):
     # the driver's gas pauses openpilot longitudinal
     if not CC.longActive or CS.resume_button:
@@ -260,6 +290,7 @@ class CarController(CarControllerBase):
       self.update_standstill_hold(CC, CS)
       self.update_eyesight_drives(CS)
 
+    op_throttle, op_brake = CarControllerParams.THROTTLE_INACTIVE, CarControllerParams.BRAKE_MIN
     if self.CP.openpilotLongitudinalControl and self.frame % LONG_STEP == 0:
       if CC.longActive:
         accel = self.correct_accel(actuators.accel, actuators.longControlState, CS)
@@ -274,6 +305,7 @@ class CarController(CarControllerBase):
         # limit min and max values
         self.cruise_throttle = int(np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, self.throttle_max(CS.out.vEgo)))
         self.cruise_brake = int(np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX))
+        op_throttle, op_brake = self.cruise_throttle, self.cruise_brake
         if self.combine_with_stock_acc:
           self.combine_with_eyesight(CS)
         apply_rpm = int(round(self.compute_rpm(self.cruise_throttle, CS.out.vEgo)))
@@ -290,6 +322,9 @@ class CarController(CarControllerBase):
 
       lights_threshold = CarControllerParams.BRAKE_LIGHTS_OFF if self.brake_lights else CarControllerParams.BRAKE_LIGHTS_ON
       self.brake_lights = self.cruise_brake >= lights_threshold
+
+    if self.frame % LONG_STEP == 0 and not self.CP.flags & NO_LONG_REQUESTS:
+      self.update_long_requests(CC, CS, op_throttle, op_brake)
 
     # *** alerts and pcm cancel ***
     if self.CP.flags & SubaruFlags.PREGLOBAL:

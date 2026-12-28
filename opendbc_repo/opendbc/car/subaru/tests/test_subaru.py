@@ -724,3 +724,85 @@ class TestSubaruCombinesWithEyeSight(unittest.TestCase):
     assert not self.car.CI.CC.limited_by_eyesight
     self._step(0.5, a_ego=0., seconds=2)
     assert self.car.CI.CC.long_pid.i > 0.1
+
+
+class TestSubaruLongRequests(unittest.TestCase):
+  """What the UI shows: both requests as they are, and which one goes to the car."""
+  def _run(self, alpha_long=True, combine=True, cruise=True, accel=0.5, throttle=4000, brake=0, aeb_status=0, dash=None, active=None):
+    platform = CAR.SUBARU_IMPREZA_2020
+    CarInterface = interfaces[platform]
+    CI = CarInterface(CarInterface.get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=alpha_long, is_release=False, docs=False))
+    CI.CC.combine_with_stock_acc = combine
+    packer = CANPacker(DBC[platform][Bus.pt])
+    CI.update([(0, [])])
+    self.sent = {}
+    for frame in range(1, 101):
+      t = frame * round(DT_CTRL * 1e9)
+      msgs = [packer.make_can_msg("Wheel_Speeds", 0, dict.fromkeys(("FL", "FR", "RL", "RR"), 50.))]
+      if frame % 5 == 0:
+        msgs += [
+          packer.make_can_msg("CruiseControl", 0, {"Cruise_Activated": cruise}),
+          packer.make_can_msg("ES_Brake", 2, {"COUNTER": frame // 5 % 16, "Cruise_Activated": cruise if active is None else active, "AEB_Status": aeb_status,
+                                                   "Brake_Pressure": brake, "Cruise_Brake_Active": brake > 0 and not aeb_status}),
+          # it only counts once it has caught up with openpilot's
+          packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": 5400 if frame < 50 else throttle}),
+          packer.make_can_msg("ES_Status", 2, {"COUNTER": frame // 5 % 16}),
+        ]
+      if frame % 10 == 0:
+        msgs.append(packer.make_can_msg("ES_DashStatus", 2, dash or {}))
+      CI.update([(t, [CanData(*m) for m in msgs])])
+      CC = structs.CarControl(enabled=cruise, longActive=cruise and alpha_long, orientationNED=[0., PITCH_OFFSET, 0.])
+      CC.actuators.accel = accel
+      CC.actuators.longControlState = LongCtrlState.pid
+      for addr, dat, bus in CI.apply(CC.as_reader(), t)[1]:
+        if bus == 0:
+          self.sent[addr] = int.from_bytes(dat[2:4], "little")
+    return CI.CC.long_requests
+
+  def test_lower_gas_drives(self):
+    r = self._run(throttle=5400)
+    assert r.source == "openpilot" and r.openpilot.gas > 0 and r.stock.gas == 1 and r.openpilot.brake == r.stock.brake == 0
+    r = self._run(throttle=1900)
+    assert r.source == "stock" and 0 < r.stock.gas < r.openpilot.gas
+
+  def test_stronger_brake_drives(self):
+    r = self._run(accel=-2., throttle=1818, brake=10)
+    assert r.source == "openpilot" and r.openpilot.brake > r.stock.brake > 0 and r.openpilot.gas == r.stock.gas == 0
+    r = self._run(accel=-1., throttle=1818, brake=600)
+    assert r.source == "stock" and r.stock.brake == 1 and 0 < r.openpilot.brake < 1
+
+  def test_openpilots_request_is_its_own(self):
+    # not what is left of it after EyeSight has limited it
+    r = self._run(accel=0.5, throttle=3000, brake=20)
+    assert r.source == "stock" and r.openpilot.gas > 0 and r.openpilot.brake == 0
+    assert self.sent[0x221] & 0x1fff <= CarControllerParams.THROTTLE_INACTIVE
+
+  def test_cruise_off(self):
+    for alpha_long in (False, True):
+      r = self._run(alpha_long=alpha_long, cruise=False)
+      assert r.source == "none" and r.openpilot.gas == r.openpilot.brake == r.stock.gas == r.stock.brake == 0
+
+  def test_only_who_can_drive_is_used(self):
+    for alpha_long, combine, used in ((True, True, (True, True)), (True, False, (True, False)), (False, False, (False, True)), (False, True, (False, True))):
+      r = self._run(alpha_long=alpha_long, combine=combine, throttle=1900)
+      assert (r.openpilot.used, r.stock.used) == used
+      assert r.source == ("stock" if used[1] else "openpilot")
+      assert (r.openpilot.gas > 0, r.stock.gas > 0) == used
+
+  def test_emergency_with_any_settings(self):
+    for settings in ({}, {"combine": False}, {"alpha_long": False}, {"cruise": False}, {"cruise": False, "alpha_long": False}):
+      r = self._run(aeb_status=8, brake=300, **settings)
+      assert r.source == "stock" and r.stock.brake == 0.5
+
+  def test_eyesight_unavailable(self):
+    for cruise in (False, True):
+      for dash, unavailable in (({}, False), ({"LDW_Off": 1}, False), ({"PCB_Off": 1, "LDW_Off": 1}, True), ({"Cruise_Fault": 1}, True)):
+        r = self._run(cruise=cruise, active=not unavailable and cruise, dash=dash)
+        assert r.stockAebUnavailable == unavailable
+        if cruise and unavailable:
+          assert r.source == "openpilot" and r.stock.gas == r.stock.brake == 0
+
+  def test_empty_without_eyesights_messages(self):
+    for platform in (CAR.SUBARU_FORESTER_PREGLOBAL, CAR.SUBARU_FORESTER_HYBRID):
+      CC = interfaces[platform](interfaces[platform].get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=False, is_release=False, docs=False)).CC
+      assert not CC.long_requests.openpilot.used and not CC.long_requests.stock.used

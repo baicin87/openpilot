@@ -8,6 +8,7 @@ car = capnp.load(os.path.join(BASEDIR, "car.capnp"), imports=[BASEDIR])
 CarState = car.CarState
 RadarData = car.RadarData
 CarControl = car.CarControl
+CarOutput = car.CarOutput
 CarParams = car.CarParams
 
 CarStateT = capnp.lib.capnp._StructModule

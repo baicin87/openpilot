@@ -458,6 +458,27 @@ struct CarOutput {
   # the CarController are reflected in actuatorsOutput
   # and matches what is sent to the car
   actuatorsOutput @0 :CarControl.Actuators;
+  longRequests @1 :LongRequests;
+
+  # What openpilot and the car's own ACC each ask for, before one of them is picked. For the UI and the logs only
+  struct LongRequests {
+    openpilot @0 :LongRequest;
+    stock @1 :LongRequest;
+    source @2 :Source;  # whose request goes to the car
+    stockAebUnavailable @3 :Bool;  # suspended, faulted, turned off or still starting
+
+    enum Source {
+      none @0;
+      openpilot @1;
+      stock @2;
+    }
+  }
+
+  struct LongRequest {
+    used @0 :Bool;  # can drive the car with the current settings
+    gas @1 :Float32;  # [0.0, 1.0]
+    brake @2 :Float32;  # [0.0, 1.0]
+  }
 }
 
 # ****** car param ******
