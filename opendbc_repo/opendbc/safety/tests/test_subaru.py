@@ -17,6 +17,7 @@ class SubaruMsg(enum.IntEnum):
   Throttle          = 0x40
   Steering_Torque   = 0x119
   Wheel_Speeds      = 0x13a
+  BodyInfo          = 0x3ac
   ES_LKAS           = 0x122
   ES_Brake          = 0x220
   ES_Distance       = 0x221
@@ -76,6 +77,24 @@ class TestSubaruSafetyBase(common.CarSafetyTest, common.VehicleSpeedSafetyTest):
   def _user_brake_msg(self, brake):
     values = {"Brake": brake}
     return self.packer.make_can_msg_safety("Brake_Status", self.ALT_MAIN_BUS, values)
+
+  def _light_brake_msg(self, brake):
+    values = {"BRAKE": brake}
+    return self.packer.make_can_msg_safety("BodyInfo", SUBARU_MAIN_BUS, values)
+
+  def test_light_touch_counts_as_braking(self):
+    self.test_prev_user_brake(self._light_brake_msg, self.safety.get_brake_pressed_prev)
+    self._rx(self._light_brake_msg(0))
+    self.test_allow_user_brake_at_zero_speed(self._light_brake_msg, self.safety.get_brake_pressed_prev)
+    self.test_not_allow_user_brake_when_moving(self._light_brake_msg, self.safety.get_brake_pressed_prev)
+
+  def test_brake_is_released_when_both_signals_are(self):
+    for firm in (False, True):
+      for light in (False, True):
+        for msgs in ((self._user_brake_msg(firm), self._light_brake_msg(light)), (self._light_brake_msg(light), self._user_brake_msg(firm))):
+          for msg in msgs:
+            self._rx(msg)
+          self.assertEqual(firm or light, self.safety.get_brake_pressed_prev())
 
   def _user_gas_msg(self, gas):
     values = {"Throttle_Pedal": gas}

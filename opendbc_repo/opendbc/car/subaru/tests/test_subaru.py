@@ -10,7 +10,7 @@ from opendbc.car.car_helpers import interfaces
 from opendbc.car.subaru.carcontroller import BRAKE_OFF_ACCEL, BRAKE_ON_ACCEL, PITCH_OFFSET, \
                                               STEER_PAUSE_ANGLE, STEER_PAUSE_MAX_DRIVER_TORQUE, STEER_PAUSE_MAX_SPEED, STEER_RESUME_ANGLE
 from opendbc.car.subaru.fingerprints import FW_VERSIONS
-from opendbc.car.subaru.values import CAR, DBC, LONG_TUNES, CarControllerParams
+from opendbc.car.subaru.values import CAR, DBC, LONG_TUNES, CarControllerParams, SubaruFlags
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 
@@ -127,6 +127,34 @@ class TestSubaruSteerPause(unittest.TestCase):
     assert self._paused(STEER_PAUSE_ANGLE + 50)
     self.car = SubaruSteering(CAR.SUBARU_IMPREZA)  # no known high angle fault
     assert not self._paused(STEER_PAUSE_ANGLE + 50)
+
+
+class TestSubaruBrakePressed(unittest.TestCase):
+  @staticmethod
+  def _brake_pressed(platform=CAR.SUBARU_IMPREZA_2020, firm=False, light=False, own_braking=False):
+    CarInterface = interfaces[platform]
+    CI = CarInterface(CarInterface.get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=False, is_release=False, docs=False))
+    packer = CANPacker(DBC[platform][Bus.pt])
+    alt_bus = 1 if CI.CP.flags & SubaruFlags.GLOBAL_GEN2 else 0
+    msgs = [
+      packer.make_can_msg("BodyInfo", 0, {"BRAKE": light}),
+      packer.make_can_msg("Brake_Status", alt_bus, {"Brake": firm, "ES_Brake": own_braking}),
+      packer.make_can_msg("Brake_Pedal", alt_bus, {"Brake_Lights": firm or light or own_braking}),
+    ]
+    for t in range(1, 4):  # the parser drops the first messages
+      CS = CI.update([(round(t * DT_CTRL * 1e9), [CanData(*m) for m in msgs])])
+    return CS.brakePressed
+
+  def test_either_signal(self):
+    for platform in (CAR.SUBARU_IMPREZA_2020, CAR.SUBARU_OUTBACK):
+      assert self._brake_pressed(platform, light=True)
+      assert self._brake_pressed(platform, firm=True)
+      assert self._brake_pressed(platform, firm=True, light=True)
+      assert not self._brake_pressed(platform)
+
+  def test_own_braking_is_not_the_driver(self):
+    assert not self._brake_pressed(own_braking=True)
+    assert self._brake_pressed(light=True, own_braking=True)
 
 
 class SubaruLong:

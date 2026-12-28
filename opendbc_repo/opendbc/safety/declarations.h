@@ -337,6 +337,9 @@ typedef struct {
   bool tesla_autopark;
   bool tesla_autopark_prev;
 
+  bool subaru_brake_firm_press;
+  bool subaru_brake_light_touch;
+
   bool volkswagen_set_button_prev;
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;

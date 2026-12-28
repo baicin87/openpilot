@@ -25,6 +25,7 @@
 #define MSG_SUBARU_Throttle              0x40U
 #define MSG_SUBARU_Steering_Torque       0x119U
 #define MSG_SUBARU_Wheel_Speeds          0x13aU
+#define MSG_SUBARU_BodyInfo              0x3acU
 
 #define MSG_SUBARU_ES_LKAS               0x122U
 #define MSG_SUBARU_ES_Brake              0x220U
@@ -57,6 +58,7 @@
   {.msg = {{MSG_SUBARU_Wheel_Speeds,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_Brake_Status,    (alt_bus),       8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
   {.msg = {{MSG_SUBARU_CruiseControl,   (alt_bus),       8, 20U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+  {.msg = {{MSG_SUBARU_BodyInfo,        SUBARU_MAIN_BUS, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
 static uint32_t subaru_get_checksum(const CANPacket_t *msg) {
   return (uint8_t)msg->data[0];
@@ -103,8 +105,14 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
   }
 
   if (msg_matches(msg, MSG_SUBARU_Brake_Status, alt_main_bus)) {
-    safety.brake_pressed = GET_BIT(msg, 62U);
+    safety.subaru_brake_firm_press = GET_BIT(msg, 62U);
   }
+
+  // Brake_Status needs a firm press. BodyInfo has it from the slightest touch, but at a lower rate
+  if (msg_matches(msg, MSG_SUBARU_BodyInfo, SUBARU_MAIN_BUS)) {
+    safety.subaru_brake_light_touch = GET_BIT(msg, 54U);
+  }
+  safety.brake_pressed = safety.subaru_brake_firm_press || safety.subaru_brake_light_touch;
 
   if (msg_matches(msg, MSG_SUBARU_Throttle, SUBARU_MAIN_BUS)) {
     safety.gas_pressed = msg->data[4] != 0U;
