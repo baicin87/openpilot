@@ -171,9 +171,7 @@ def create_es_dashstatus(packer, frame, dashstatus_msg, enabled, long_enabled, l
     values["Cruise_Disengaged_Dash"] = 0
     values["Car_Follow"] = int(lead_visible)
     values["Brake_Lights"] = brake_lights  # the camera doesn't know when openpilot brakes
-
-    values["LDW_Off"] = 0
-    values["Cruise_Fault"] = 0
+    # PCB_Off, LDW_Off and Cruise_Fault stay EyeSight's: the driver has to know when it stops working
 
   # Filter stock LKAS disabled and Keep hands on steering wheel OFF alerts
   if values["LKAS_State_Msg"] in (2, 3):

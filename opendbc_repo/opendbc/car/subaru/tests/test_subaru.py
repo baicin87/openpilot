@@ -506,7 +506,7 @@ class TestSubaruEyeSightTakesOver(unittest.TestCase):
   def _run(self, cruise, seconds=1., dash=None, alert=0, aeb_status=0, brake=0):
     """Returns the counters of openpilot's gas, brake and rpm by address, and what the dash shows."""
     counters: dict[int, list[int]] = {}
-    parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_DashStatus", 10)], 0)
+    parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_DashStatus", 10), ("ES_LKAS_State", 10)], 0)
     for frame in range(round(seconds / DT_CTRL)):
       self.car.t += round(DT_CTRL * 1e9)
       msgs = [self.packer.make_can_msg("Wheel_Speeds", 0, dict.fromkeys(("FL", "FR", "RL", "RR"), 50.))]
@@ -531,6 +531,7 @@ class TestSubaruEyeSightTakesOver(unittest.TestCase):
       for addr, dat, _ in can_sends:
         if addr in self.LONG_MSGS:
           counters.setdefault(addr, []).append(dat[1] & 0xF)
+    self.dash_alert = parser.vl["ES_LKAS_State"]["LKAS_Alert"]
     return counters, parser.vl["ES_DashStatus"]
 
   def test_silent_while_cruise_is_off(self):
@@ -560,15 +561,24 @@ class TestSubaruEyeSightTakesOver(unittest.TestCase):
 
   def test_dash_is_eyesights_while_cruise_is_off(self):
     camera = {"Cruise_Fault": 1, "Brake_Lights": 1, "Cruise_State": 3, "LDW_Off": 1, "PCB_Off": 1}
-    openpilot = {"Cruise_Fault": 0, "Brake_Lights": 0, "Cruise_State": 0, "LDW_Off": 0, "PCB_Off": 1}
+    openpilot = {"Cruise_Fault": 1, "Brake_Lights": 0, "Cruise_State": 0, "LDW_Off": 1, "PCB_Off": 1}
     for cruise, expected in ((False, camera), (True, openpilot), (False, camera)):
       dash = self._run(cruise, dash=camera)[1]
       assert {s: dash[s] for s in expected} == expected
 
-  def test_dash_only_says_pre_collision_braking_is_off_when_it_is(self):
+  def test_eyesight_turns_its_warning_lights_on_and_off(self):
+    lights = ("PCB_Off", "LDW_Off", "Cruise_Fault")
     for cruise in (False, True):
-      dash = self._run(cruise)[1]
-      assert dash["COUNTER"] != 0 and dash["PCB_Off"] == 0
+      for on in ((), ("PCB_Off", "LDW_Off"), lights, ("LDW_Off",), ()):  # working, suspended, faulted, turned off by the driver
+        dash = self._run(cruise, dash=dict.fromkeys(on, 1))[1]
+        assert dash["COUNTER"] != 0
+        assert {s for s in lights if dash[s]} == set(on)
+
+  def test_eyesight_sounds_when_it_stops_and_restarts(self):
+    for cruise in (False, True):
+      for alert in (24, 25, 26, 0):
+        self._run(cruise, alert=alert)
+        assert self.dash_alert == alert
 
   def test_openpilot_does_not_push_against_an_emergency(self):
     pid = self.car.CI.CC.long_pid
