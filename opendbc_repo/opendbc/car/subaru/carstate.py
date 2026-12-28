@@ -32,7 +32,9 @@ class CarState(CarStateBase):
       ret.brakePressed = cp.vl["Brake_Pedal"]["Brake_Pedal"] > 0
     else:
       cp_brakes = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp
-      ret.brakePressed = cp_brakes.vl["Brake_Status"]["Brake"] == 1
+      # Brake_Status needs a firm press. BodyInfo has it from the slightest touch, but at a lower rate.
+      # Neither is set when the car brakes by itself.
+      ret.brakePressed = cp_brakes.vl["Brake_Status"]["Brake"] == 1 or cp.vl["BodyInfo"]["BRAKE"] == 1
 
     cp_es_distance = cp_alt if self.CP.flags & (SubaruFlags.GLOBAL_GEN2 | SubaruFlags.HYBRID) else cp_cam
     if not (self.CP.flags & SubaruFlags.HYBRID):
