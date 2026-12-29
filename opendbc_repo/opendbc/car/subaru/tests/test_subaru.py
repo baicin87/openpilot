@@ -674,26 +674,19 @@ class TestSubaruCombinesWithEyeSight(unittest.TestCase):
     assert self._step(0.5, throttle=self.ENGINE_BRAKE, brake=20).throttle == self.ENGINE_BRAKE
     assert self._step(-1.5, throttle=4000).throttle == self.ENGINE_BRAKE
 
-  def test_waits_for_its_throttle_to_catch_up(self):
-    alone = self._alone(0.5).throttle
+  def test_starts_again_with_its_throttle(self):
+    # it may climb from inactive, openpilot must not jump ahead
     for restart in ({"active": False}, {"soft_disable": True}, {"long_active": False}):
       self._engage(0.5)
-      assert self._step(0.5, throttle=2000).throttle == 2000
       self._step(0.5, throttle=self.INACTIVE, **restart)
-      for throttle in (self.INACTIVE, 2000, alone - 10):
-        self.assertAlmostEqual(self._step(0.5, throttle=throttle).throttle, alone, delta=5)
-      self._step(0.5, throttle=alone + 50)
-      assert self._step(0.5, throttle=2000).throttle == 2000
+      for throttle in (self.INACTIVE, self.INACTIVE + 10, 2000):
+        assert self._step(0.5, throttle=throttle).throttle == throttle
 
-  def test_inactive_throttle_is_not_catching_up(self):
-    self._engage(-1.5, throttle=self.INACTIVE)
-    assert self._step(0.5, throttle=self.INACTIVE + 50).throttle > self.INACTIVE + 50
-
-  def test_braking_counts_as_catching_up(self):
-    # or openpilot would accelerate as soon as EyeSight stops braking
-    self._engage(0.5, throttle=self.INACTIVE)
-    self._step(0.5, throttle=self.ENGINE_BRAKE, brake=60)
-    assert self._step(0.5, throttle=2000).throttle == 2000
+  def test_wanting_no_throttle_counts(self):
+    # also when it never asks for any, and doesn't brake
+    for throttle in (self.INACTIVE, self.ENGINE_BRAKE):
+      self._engage(0.5, throttle=throttle)
+      assert self._step(0.5, seconds=5, throttle=throttle).throttle == throttle
 
   def test_ignores_it_while_it_is_not_driving(self):
     alone = self._alone(0.5)
@@ -744,8 +737,7 @@ class TestSubaruLongRequests(unittest.TestCase):
           packer.make_can_msg("CruiseControl", 0, {"Cruise_Activated": cruise}),
           packer.make_can_msg("ES_Brake", 2, {"COUNTER": frame // 5 % 16, "Cruise_Activated": cruise if active is None else active, "AEB_Status": aeb_status,
                                                    "Brake_Pressure": brake, "Cruise_Brake_Active": brake > 0 and not aeb_status}),
-          # it only counts once it has caught up with openpilot's
-          packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": 5400 if frame < 50 else throttle}),
+          packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": throttle}),
           packer.make_can_msg("ES_Status", 2, {"COUNTER": frame // 5 % 16}),
         ]
       if frame % 10 == 0:

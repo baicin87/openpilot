@@ -85,7 +85,6 @@ class CarController(CarControllerBase):
     self.cruise_rpm = CarControllerParams.RPM_MIN
     self.cruise_brake = CarControllerParams.BRAKE_MIN
     self.brake_lights = False
-    self.eyesight_ready = False
     self.limited_by_eyesight = False
     self.stopped_frames = 0
     self.standstill_hold = False
@@ -160,19 +159,13 @@ class CarController(CarControllerBase):
     self.limited_by_eyesight = False
     # it also stops by itself in very tight turns, for a moment
     if not CS.es_brake_msg["Cruise_Activated"] or CS.es_distance_msg["Cruise_Soft_Disable"] or CS.es_distance_msg["Cruise_Fault"]:
-      self.eyesight_ready = False
       return
 
     eyesight_throttle = max(int(CS.es_distance_msg["Cruise_Throttle"]), CarControllerParams.THROTTLE_MIN)
     eyesight_brake = min(int(CS.es_brake_msg["Brake_Pressure"]), CarControllerParams.BRAKE_MAX) if CS.es_brake_msg["Cruise_Brake_Active"] else 0
 
-    # each time it starts again its throttle climbs from inactive: that isn't caution, wait until it has caught up or brakes
-    if eyesight_brake > 0 or (eyesight_throttle > CarControllerParams.THROTTLE_INACTIVE and eyesight_throttle >= self.cruise_throttle):
-      self.eyesight_ready = True
-
-    throttle, brake = self.cruise_throttle, max(self.cruise_brake, eyesight_brake)
-    if self.eyesight_ready:
-      throttle = min(throttle, eyesight_throttle)
+    # from its first message: it may start again from inactive and climb, but it may also want no throttle, and the two look the same
+    throttle, brake = min(self.cruise_throttle, eyesight_throttle), max(self.cruise_brake, eyesight_brake)
     if brake > 0:
       throttle = min(throttle, CarControllerParams.THROTTLE_INACTIVE)  # its throttle can take a second to come down
 
@@ -314,7 +307,6 @@ class CarController(CarControllerBase):
         self.long_pid.reset()
         self.a_ego.x = CS.out.aEgo
         self.braking = False
-        self.eyesight_ready = False
         self.limited_by_eyesight = False
         self.cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
         self.cruise_rpm = CarControllerParams.RPM_MIN
