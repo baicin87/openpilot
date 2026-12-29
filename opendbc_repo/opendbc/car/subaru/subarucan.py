@@ -3,6 +3,8 @@ from opendbc.car.subaru.values import CanBus
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 
+LEAD_DEPARTED_ALERT = 14  # ES_LKAS_State's LKAS_Alert, message and beep on the dash
+
 
 def create_steering_control(packer, apply_torque, steer_req):
   values = {
@@ -68,7 +70,8 @@ def create_es_distance(packer, frame, es_distance_msg, bus, pcm_cancel_cmd, long
   return packer.make_can_msg("ES_Distance", bus, values)
 
 
-def create_es_lkas_state(packer, frame, es_lkas_state_msg, enabled, visual_alert, left_line, right_line, left_lane_depart, right_lane_depart):
+def create_es_lkas_state(packer, frame, es_lkas_state_msg, enabled, visual_alert, left_line, right_line, left_lane_depart, right_lane_depart,
+                         resume_alert):
   values = {s: es_lkas_state_msg[s] for s in [
     "CHECKSUM",
     "LKAS_Alert_Msg",
@@ -119,6 +122,9 @@ def create_es_lkas_state(packer, frame, es_lkas_state_msg, enabled, visual_alert
       values["LKAS_Alert"] = 12  # Left lane departure dash alert
     elif right_lane_depart:
       values["LKAS_Alert"] = 11  # Right lane departure dash alert
+
+  if resume_alert and values["LKAS_Alert"] == 0:
+    values["LKAS_Alert"] = LEAD_DEPARTED_ALERT
 
   if enabled:
     values["LKAS_ACTIVE"] = 1  # Show LKAS lane lines

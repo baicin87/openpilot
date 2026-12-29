@@ -55,6 +55,11 @@ ACCEL_PID_UNWIND = 0.03 * DT_CTRL * LONG_STEP  # m/s^2 per command, same rate as
 # Like stock ACC, which goes into Hold after about 1.5 s: past that, only the driver makes the car leave, with gas or RES
 STANDSTILL_HOLD_FRAMES = round(1.5 / DT_CTRL)
 
+# Then the screen and the dash tell the driver when openpilot would leave. Not at once, the plan can change its mind.
+# The dash beeps, and shows it for 1 s like EyeSight's own alert
+RESUME_ALERT_START = round(0.5 / DT_CTRL)
+RESUME_ALERT_END = RESUME_ALERT_START + round(1. / DT_CTRL)
+
 # EyeSight's own ACC stays on behind openpilot longitudinal, and it faults until the next ignition once the brake module
 # hasn't echoed its brake request for 0.4 s, AEB included. With stock ACC the two never differ for more than 0.1 s.
 # So it gets copies of the car's messages, with the response its own commands would have had. The driver's pedals stay real.
@@ -88,6 +93,8 @@ class CarController(CarControllerBase):
     self.limited_by_eyesight = False
     self.stopped_frames = 0
     self.standstill_hold = False
+    self.resume_frames = 0
+    self.resume_required = False
     self.eyesight_drives = True
     self.last_eyesight_counter = -1
     self.op_counter = 0
@@ -209,6 +216,11 @@ class CarController(CarControllerBase):
       self.stopped_frames = self.stopped_frames + 1 if stopped else 0
       self.standstill_hold = self.stopped_frames >= STANDSTILL_HOLD_FRAMES
 
+  def update_resume_required(self, CC, CS):
+    self.resume_frames = self.resume_frames + 1 if CC.cruiseControl.resume else 0
+    eyesight_would_leave = CS.es_lkas_state_msg["LKAS_Alert"] == subarucan.LEAD_DEPARTED_ALERT
+    self.resume_required = self.standstill_hold and (self.resume_frames >= RESUME_ALERT_START or eyesight_would_leave)
+
   def update_eyesight_drives(self, CS):
     """While the car's cruise is off, panda lets EyeSight's own gas, brake and rpm through instead of openpilot's."""
     counter = int(CS.es_status_msg["COUNTER"])
@@ -281,6 +293,7 @@ class CarController(CarControllerBase):
 
     if self.CP.openpilotLongitudinalControl:
       self.update_standstill_hold(CC, CS)
+      self.update_resume_required(CC, CS)
       self.update_eyesight_drives(CS)
 
     op_throttle, op_brake = CarControllerParams.THROTTLE_INACTIVE, CarControllerParams.BRAKE_MIN
@@ -346,7 +359,8 @@ class CarController(CarControllerBase):
 
         can_sends.append(subarucan.create_es_lkas_state(self.packer, self.frame // 10, CS.es_lkas_state_msg, CC.enabled, hud_control.visualAlert,
                                                         hud_control.leftLaneVisible, hud_control.rightLaneVisible,
-                                                        hud_control.leftLaneDepart, hud_control.rightLaneDepart))
+                                                        hud_control.leftLaneDepart, hud_control.rightLaneDepart,
+                                                        RESUME_ALERT_START <= self.resume_frames < RESUME_ALERT_END))
 
         if self.CP.flags & SubaruFlags.SEND_INFOTAINMENT:
           can_sends.append(subarucan.create_es_infotainment(self.packer, self.frame // 10, CS.es_infotainment_msg, hud_control.visualAlert))

@@ -16,6 +16,7 @@ class CarInterface(CarInterfaceBase):
     if self.CP.openpilotLongitudinalControl:
       # openpilot's own, EyeSight only holds behind another car
       ret.cruiseState.standstill = self.CC.standstill_hold
+      ret.cruiseState.resumeRequired = self.CC.resume_required
     return ret
 
   @staticmethod

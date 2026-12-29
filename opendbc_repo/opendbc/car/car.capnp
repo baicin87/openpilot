@@ -244,6 +244,7 @@ struct CarState {
     speedCluster @6 :Float32;  # Set speed as shown on instrument cluster
     available @2 :Bool;
     standstill @4 :Bool;
+    resumeRequired @7 :Bool;  # openpilot or the stock system would leave the standstill, but it's up to the driver
     nonAdaptive @5 :Bool;
 
     deprecated :group {

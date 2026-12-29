@@ -398,6 +398,81 @@ class TestSubaruStandstillHold(unittest.TestCase):
     assert self._step(5, camera_hold=True)
 
 
+class TestSubaruResumeAlert(unittest.TestCase):
+  """The screen and the dash tell the driver when openpilot would leave."""
+  def setUp(self):
+    self.car = SubaruLong()
+    self.packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
+    self._run(STANDSTILL_HOLD_FRAMES * DT_CTRL + 0.1, resume=False)
+
+  def _run(self, seconds, resume=True, eyesight=0, long_active=True):
+    """Returns the alerts sent to the dash, 10 per second."""
+    parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_LKAS_State", 10)], 0)
+    alerts = []
+    self.screen = []
+    for _ in range(round(seconds / DT_CTRL)):
+      self.car.t += round(DT_CTRL * 1e9)
+      msg = self.packer.make_can_msg("ES_LKAS_State", 2, {"LKAS_Alert": eyesight})
+      self.screen.append(self.car.CI.update([(self.car.t, [CanData(*msg)])]).cruiseState.resumeRequired)
+      CC = structs.CarControl(enabled=True, longActive=long_active, orientationNED=[0., PITCH_OFFSET, 0.])
+      CC.cruiseControl.resume = resume
+      CC.actuators.longControlState = LongCtrlState.stopping
+      sent = [CanData(*m) for m in self.car.CI.apply(CC.as_reader(), self.car.t)[1] if m[0] == 0x322]
+      if sent:
+        parser.update([(self.car.t, sent)])
+        alerts.append(parser.vl["ES_LKAS_State"]["LKAS_Alert"])
+    return alerts
+
+  def test_one_second_after_half_a_second(self):
+    alerts = self._run(5.)
+    assert alerts.count(14) == 10
+    assert 4 <= alerts.index(14) <= 5
+    assert set(alerts[alerts.index(14):][:10]) == {14}  # in one go
+
+  def test_screen_starts_with_the_dash_and_stays(self):
+    self._run(5.)
+    start = self.screen.index(True)
+    assert abs(start * DT_CTRL - 0.5) < 0.05
+    assert all(self.screen[start:])
+
+  def test_not_when_openpilot_changes_its_mind(self):
+    for _ in range(5):
+      assert set(self._run(0.4)) == {0}
+      assert not any(self.screen)
+      assert set(self._run(0.1, resume=False)) == {0}
+
+  def test_stops_when_the_car_leaves(self):
+    assert 14 in self._run(0.8)
+    assert set(self._run(1., resume=False, long_active=False)) == {0}
+    assert not any(self.screen[2:])
+    self._run(2., resume=False)
+    assert 14 in self._run(1.)  # and works again at the next stop
+
+  def test_eyesights_alerts_come_first(self):
+    for alert in (1, 2, 5, 14, 25):
+      self._run(0.1, resume=False)
+      assert set(self._run(2., eyesight=alert)[1:]) == {alert}
+
+  def test_screen_follows_eyesight(self):
+    self._run(0.5, resume=False, eyesight=14)
+    assert all(self.screen[1:])
+    self._run(0.5, resume=False, eyesight=25)
+    assert not any(self.screen[1:])
+
+  def test_eyesight_alone_while_openpilot_does_not_hold(self):
+    assert set(self._run(0.5, resume=False, eyesight=14, long_active=False)[1:]) == {14}
+    assert not any(self.screen[2:])
+
+  def test_not_with_stock_acc(self):
+    CarInterface = interfaces[CAR.SUBARU_IMPREZA_2020]
+    self.car.CP = CarInterface.get_params(CAR.SUBARU_IMPREZA_2020, dict.fromkeys(range(7), {}), [], alpha_long=False, is_release=False, docs=False)
+    self.car.CI = CarInterface(self.car.CP)
+    self.car.CI.update([(0, [])])
+    assert set(self._run(3.)) == {0}
+    self._run(1., eyesight=14)
+    assert not any(self.screen)
+
+
 class TestSubaruCameraCopies(unittest.TestCase):
   """What EyeSight gets about the car while openpilot controls gas and brakes."""
   def setUp(self):

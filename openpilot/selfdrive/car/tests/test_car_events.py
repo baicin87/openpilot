@@ -37,14 +37,8 @@ class TestSubaruSteerPaused(OpenpilotTestCase):
 
 
 class TestSubaruResumeRequired(OpenpilotTestCase):
-  def _alert(self, long, standstill, wants_to_leave):
-    CP = car.CarParams.new_message(brand='subaru', carFingerprint=CAR.SUBARU_IMPREZA_2020, openpilotLongitudinalControl=long)
-    CS = car.CarState.new_message(standstill=True, cruiseState={'standstill': standstill})
-    CC = car.CarControl.new_message(cruiseControl={'resume': wants_to_leave})
-    return EventName.resumeRequired in CarEvents(CP).update(CS, CS, CC).names
-
-  def test_only_when_openpilot_waits_for_the_driver(self):
-    assert self._alert(True, True, True)
-    assert not self._alert(True, True, False)
-    assert not self._alert(True, False, True)
-    assert not self._alert(False, True, True)  # stock ACC has its own message on the dash
+  def test_shown_when_required(self):
+    CP = car.CarParams.new_message(brand='subaru', carFingerprint=CAR.SUBARU_IMPREZA_2020)
+    for required in (False, True):
+      CS = car.CarState.new_message(standstill=True, cruiseState={'standstill': True, 'resumeRequired': required})
+      assert (EventName.resumeRequired in CarEvents(CP).update(CS, CS, car.CarControl.new_message()).names) == required
