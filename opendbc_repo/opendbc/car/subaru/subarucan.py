@@ -53,6 +53,10 @@ def create_es_distance(packer, frame, es_distance_msg, bus, pcm_cancel_cmd, long
 
   values["COUNTER"] = frame % 0x10
 
+  # The top of the same number as Cruise_Throttle, always 1. When openpilot drives slower than EyeSight wants, EyeSight's own
+  # request keeps growing and can carry into it: copied, it would turn openpilot's throttle into full throttle
+  values["Signal2"] = 1
+
   if long_enabled:
     values["Cruise_Throttle"] = cruise_throttle
 

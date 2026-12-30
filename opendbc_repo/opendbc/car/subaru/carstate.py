@@ -156,6 +156,9 @@ class CarState(CarStateBase):
 
     if not (self.CP.flags & SubaruFlags.HYBRID):
       self.es_distance_msg = copy.copy(cp_es_distance.vl["ES_Distance"])
+      if not (self.CP.flags & SubaruFlags.PREGLOBAL):
+        # Signal2 is the top of the same number: 1 up to 8191, then Cruise_Throttle starts again from 0
+        self.eyesight_throttle = int(self.es_distance_msg["Cruise_Throttle"]) + (int(self.es_distance_msg["Signal2"]) - 1) * 2**13
 
     self.es_dashstatus_msg = copy.copy(cp_cam.vl["ES_DashStatus"])
     if self.CP.flags & SubaruFlags.SEND_INFOTAINMENT:

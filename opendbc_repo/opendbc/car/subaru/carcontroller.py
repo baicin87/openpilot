@@ -168,7 +168,7 @@ class CarController(CarControllerBase):
     if not CS.es_brake_msg["Cruise_Activated"] or CS.es_distance_msg["Cruise_Soft_Disable"] or CS.es_distance_msg["Cruise_Fault"]:
       return
 
-    eyesight_throttle = max(int(CS.es_distance_msg["Cruise_Throttle"]), CarControllerParams.THROTTLE_MIN)
+    eyesight_throttle = max(CS.eyesight_throttle, CarControllerParams.THROTTLE_MIN)
     eyesight_brake = min(int(CS.es_brake_msg["Brake_Pressure"]), CarControllerParams.BRAKE_MAX) if CS.es_brake_msg["Cruise_Brake_Active"] else 0
 
     # from its first message: it may start again from inactive and climb, but it may also want no throttle, and the two look the same
@@ -202,7 +202,7 @@ class CarController(CarControllerBase):
       requests.source = "stock"  # like panda, an emergency goes to the car with any settings, even with cruise off
       requests.stock.brake = eyesight_brake
     elif requests.stock.used and requests.source != "none" and CS.es_brake_msg["Cruise_Activated"]:
-      requests.stock.gas = gas(CS.es_distance_msg["Cruise_Throttle"])
+      requests.stock.gas = gas(CS.eyesight_throttle)
       requests.stock.brake = eyesight_brake if CS.es_brake_msg["Cruise_Brake_Active"] else 0.
     self.long_requests = requests
 
@@ -241,7 +241,7 @@ class CarController(CarControllerBase):
       can_sends.append(subarucan.create_brake_status_copy(self.packer, self.frame // BRAKE_STATUS_STEP, CS.brake_status_msg,
                                                            CS.es_brake_msg["Cruise_Brake_Active"]))
 
-    throttle_cruise = int(round(np.interp(CS.es_distance_msg["Cruise_Throttle"], self.long_tune.throttle_cruise_bp, self.long_tune.throttle_cruise)))
+    throttle_cruise = int(round(np.interp(CS.eyesight_throttle, self.long_tune.throttle_cruise_bp, self.long_tune.throttle_cruise)))
     can_sends.append(subarucan.create_throttle_copy(self.packer, self.frame, CS.throttle_msg, throttle_cruise))
     return can_sends
 

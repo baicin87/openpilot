@@ -108,14 +108,16 @@ class TestSubaruSafetyBase(common.CarSafetyTest, common.VehicleSpeedSafetyTest):
 
 
 class TestSubaruStockLongitudinalSafetyBase(TestSubaruSafetyBase):
-  def _cancel_msg(self, cancel, cruise_throttle=0):
-    values = {"Cruise_Cancel": cancel, "Cruise_Throttle": cruise_throttle}
+  def _cancel_msg(self, cancel, cruise_throttle=0, high_bits=1):
+    values = {"Cruise_Cancel": cancel, "Cruise_Throttle": cruise_throttle, "Signal2": high_bits}
     return self.packer.make_can_msg_safety("ES_Distance", self.ALT_MAIN_BUS, values)
 
   def test_cancel_message(self):
     # test that we can only send the cancel message (ES_Distance) with inactive throttle (1818) and Cruise_Cancel=1
     for cancel in [True, False]:
       self._generic_limit_safety_check(partial(self._cancel_msg, cancel), self.INACTIVE_GAS, self.INACTIVE_GAS, 0, 2**12, 1, self.INACTIVE_GAS, cancel)
+      for high_bits in range(8):
+        self.assertEqual(cancel and high_bits == 1, self._tx(self._cancel_msg(cancel, self.INACTIVE_GAS, high_bits)))
 
 
 class TestSubaruTorqueSafetyBase(TestSubaruSafetyBase, common.DriverTorqueSteeringSafetyTest, common.SteerRequestCutSafetyTest):
@@ -168,8 +170,8 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
     self.copy_packer = common.CANPackerSafety(self.DBC)  # its own counters, the copies are not the car's messages
     self.eyesight_packer = common.CANPackerSafety(self.DBC)
 
-  def _send_gas_msg(self, gas):
-    return self.packer.make_can_msg_safety("ES_Distance", SUBARU_MAIN_BUS, {"Cruise_Throttle": gas})
+  def _send_gas_msg(self, gas, high_bits=1):
+    return self.packer.make_can_msg_safety("ES_Distance", SUBARU_MAIN_BUS, {"Cruise_Throttle": gas, "Signal2": high_bits})
 
   def _send_brake_msg(self, brake):
     return self.packer.make_can_msg_safety("ES_Brake", SUBARU_MAIN_BUS, {"Brake_Pressure": brake})
@@ -198,6 +200,14 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
       self.assertFalse(self._tx(self._send_gas_msg(self.INACTIVE_GAS + 1)))
       self.assertTrue(self._tx(self._send_gas_msg(self.INACTIVE_GAS)))
 
+  def test_no_gas_through_the_high_bits(self):
+    for controls_allowed in (True, False):
+      self.safety.set_controls_allowed(controls_allowed)
+      for gas in (self.MIN_GAS, self.INACTIVE_GAS, self.MAX_GAS):
+        allowed = controls_allowed or gas == self.INACTIVE_GAS
+        for high_bits in range(8):
+          self.assertEqual(allowed and high_bits == 1, self._tx(self._send_gas_msg(gas, high_bits)), (gas, high_bits))
+
   def test_rpm_safety_check(self):
     self._generic_limit_safety_check(self._send_rpm_msg, self.MIN_RPM, self.MAX_RPM, 0, self.MAX_POSSIBLE_RPM, 1)
 
@@ -205,7 +215,7 @@ class TestSubaruGen1LongitudinalSafety(TestSubaruTorqueSafetyBase, common.Longit
     for controls_allowed in (True, False):
       self.safety.set_controls_allowed(controls_allowed)
       for epb in (0, 1):
-        msg = self.packer.make_can_msg_safety("ES_Distance", SUBARU_MAIN_BUS, {"Cruise_Throttle": self.INACTIVE_GAS, "Cruise_EPB": epb})
+        msg = self.packer.make_can_msg_safety("ES_Distance", SUBARU_MAIN_BUS, {"Cruise_Throttle": self.INACTIVE_GAS, "Signal2": 1, "Cruise_EPB": epb})
         self.assertEqual(not epb, self._tx(msg))
 
   def _brake_copy_msg(self, brake, es_brake):

@@ -157,11 +157,16 @@ class TestSubaruBrakePressed(unittest.TestCase):
     assert self._brake_pressed(light=True, own_braking=True)
 
 
+def eyesight_throttle(throttle):
+  """Like EyeSight, which goes on in Signal2 above 8191."""
+  return {"Cruise_Throttle": throttle % 2**13, "Signal2": 1 + throttle // 2**13}
+
+
 class SubaruLong:
   """Runs the controller with openpilot longitudinal and reads back throttle, rpm and brake."""
-  def __init__(self, platform=CAR.SUBARU_IMPREZA_2020):
+  def __init__(self, platform=CAR.SUBARU_IMPREZA_2020, alpha_long=True):
     CarInterface = interfaces[platform]
-    self.CP = CarInterface.get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release=False, docs=False)
+    self.CP = CarInterface.get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=alpha_long, is_release=False, docs=False)
     self.CI = CarInterface(self.CP)
     self.CI.update([(0, [])])
     self.t = 0
@@ -213,6 +218,27 @@ class TestSubaruLong(unittest.TestCase):
       limit = np.interp(v, CarControllerParams.THROTTLE_MAX_BP, CarControllerParams.THROTTLE_MAX_V)
       assert self.car.step(2., float(v), pitch=0.1, seconds=0.2).throttle <= limit
     assert self.car.engage(-0.35, 25.).throttle >= CarControllerParams.THROTTLE_INACTIVE
+
+  def test_eyesight_cannot_add_throttle_through_the_high_bits(self):
+    packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
+    parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_Distance", 20)], 0)
+    for alpha_long, cancel in ((True, False), (True, True), (False, True)):
+      car = SubaruLong(alpha_long=alpha_long)
+      for high_bits in (1, 2, 7):
+        sent = []
+        for _ in range(10):
+          car.t += round(DT_CTRL * 1e9)
+          msg = packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": 100, "Signal2": high_bits})
+          car.CI.update([(car.t, [CanData(*msg)])])
+          car.CI.CS.out.cruiseState.enabled = True
+          CC = structs.CarControl(enabled=True, longActive=alpha_long and not cancel, orientationNED=[0., PITCH_OFFSET, 0.])
+          CC.cruiseControl.cancel = cancel
+          CC.actuators.accel = -1.
+          sent += [m for m in car.CI.apply(CC.as_reader(), car.t)[1] if m[0] == 0x221]
+        assert car.CI.CS.es_distance_msg["Signal2"] == high_bits
+        parser.update([(car.t, [CanData(*sent[-1])])])
+        assert parser.vl["ES_Distance"]["Cruise_Throttle"] in (CarControllerParams.THROTTLE_ENGINE_BRAKE, CarControllerParams.THROTTLE_INACTIVE)
+        assert parser.vl["ES_Distance"]["Signal2"] == 1
 
   def test_inactive(self):
     self.car.step(1.)
@@ -491,7 +517,7 @@ class TestSubaruCameraCopies(unittest.TestCase):
         self.packer.make_can_msg("Throttle", 0, {"Throttle_Pedal": pedal, "Throttle_Cruise": 99, "Throttle_Combo": pedal or 99, "Engine_RPM": 1500}),
         self.packer.make_can_msg("Brake_Status", 0, {"Brake": brake_pedal, "ES_Brake": not camera_brake}),
         self.packer.make_can_msg("ES_Brake", 2, {"Cruise_Brake_Active": camera_brake}),
-        self.packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": camera_throttle}),
+        self.packer.make_can_msg("ES_Distance", 2, eyesight_throttle(camera_throttle)),
       ]
       self.car.CI.update([(self.car.t, [CanData(*m) for m in msgs])])
       CC = structs.CarControl(enabled=True, longActive=long_active, orientationNED=[0., PITCH_OFFSET, 0.])
@@ -522,7 +548,8 @@ class TestSubaruCameraCopies(unittest.TestCase):
           assert all(m["ES_Brake"] == camera_brake for m in self._step(accel, camera_brake=camera_brake, long_active=long_active)[1])
 
   def test_throttle_answers_the_camera(self):
-    for command, answer in zip(self.tune.throttle_cruise_bp, self.tune.throttle_cruise, strict=True):
+    answers = list(zip(self.tune.throttle_cruise_bp, self.tune.throttle_cruise, strict=True))
+    for command, answer in answers + [(8500, answers[-1][1])]:
       self._step(camera_throttle=command)
       for m in self._step(-2., camera_throttle=command)[0]:
         assert m["Throttle_Cruise"] == m["Throttle_Combo"] == answer
@@ -684,7 +711,7 @@ class TestSubaruCombinesWithEyeSight(unittest.TestCase):
     msgs = [
       self.packer.make_can_msg("ES_Brake", 2, {"Cruise_Activated": active, "Brake_Pressure": brake,
                                                    "Cruise_Brake_Active": brake > 0 if brake_active is None else brake_active}),
-      self.packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": throttle, "Cruise_Soft_Disable": soft_disable, "Cruise_Fault": fault}),
+      self.packer.make_can_msg("ES_Distance", 2, {**eyesight_throttle(throttle), "Cruise_Soft_Disable": soft_disable, "Cruise_Fault": fault}),
     ]
     self.car.CI.update([(self.car.t, [CanData(*m) for m in msgs])])
 
@@ -719,11 +746,13 @@ class TestSubaruCombinesWithEyeSight(unittest.TestCase):
 
   def test_eyesight_never_adds_throttle(self):
     for accel in (-2., -0.3, 0., 0.5):
-      assert self._engage(accel, throttle=5400).throttle == self._alone(accel).throttle
+      for throttle in (5400, 8191, 8192, 9200, 16000):
+        assert self._engage(accel, throttle=throttle).throttle == self._alone(accel).throttle
+        assert not self.car.CI.CC.limited_by_eyesight
 
   def test_stays_within_the_limits(self):
     # panda drops any message outside of them, instead of limiting it
-    for throttle in (0, 500, 8191):
+    for throttle in (0, 500, 8191, 8192, 16000):
       for brake in (0, 60, 65535):
         self._engage(0.5)
         out = self._step(0.5, throttle=throttle, brake=brake)
@@ -812,7 +841,7 @@ class TestSubaruLongRequests(unittest.TestCase):
           packer.make_can_msg("CruiseControl", 0, {"Cruise_Activated": cruise}),
           packer.make_can_msg("ES_Brake", 2, {"COUNTER": frame // 5 % 16, "Cruise_Activated": cruise if active is None else active, "AEB_Status": aeb_status,
                                                    "Brake_Pressure": brake, "Cruise_Brake_Active": brake > 0 and not aeb_status}),
-          packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": throttle}),
+          packer.make_can_msg("ES_Distance", 2, eyesight_throttle(throttle)),
           packer.make_can_msg("ES_Status", 2, {"COUNTER": frame // 5 % 16}),
         ]
       if frame % 10 == 0:
@@ -829,6 +858,8 @@ class TestSubaruLongRequests(unittest.TestCase):
   def test_lower_gas_drives(self):
     r = self._run(throttle=5400)
     assert r.source == "openpilot" and r.openpilot.gas > 0 and r.stock.gas == 1 and r.openpilot.brake == r.stock.brake == 0
+    r = self._run(throttle=8500)
+    assert r.source == "openpilot" and r.stock.gas == 1
     r = self._run(throttle=1900)
     assert r.source == "stock" and 0 < r.stock.gas < r.openpilot.gas
 
