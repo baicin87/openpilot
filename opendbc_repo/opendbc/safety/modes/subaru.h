@@ -168,15 +168,16 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
 
   // check es_distance cruise_throttle limits
   if (msg->addr == MSG_SUBARU_ES_Distance) {
-    uint32_t cruise_throttle = GET_BYTES_LE(msg, 2, 2) & 0x1FFFU;
+    // the whole 16-bit number, 8192 is zero: reading only its lower part would let full throttle through
+    const int cruise_throttle = (int)GET_BYTES_LE(msg, 2, 2) - 0x2000;
     bool cruise_cancel = GET_BIT(msg, 56U);
 
     if (safety_setup.subaru_longitudinal) {
-      violation = longitudinal_gas_checks((int)cruise_throttle, SUBARU_LONG_LIMITS);
+      violation = longitudinal_gas_checks(cruise_throttle, SUBARU_LONG_LIMITS);
     } else {
       // If openpilot is not controlling long, only allow ES_Distance for cruise cancel requests,
       // (when Cruise_Cancel is true, and Cruise_Throttle is inactive)
-      violation = (cruise_throttle != (uint32_t)SUBARU_LONG_LIMITS.inactive_gas) || !cruise_cancel;
+      violation = (cruise_throttle != SUBARU_LONG_LIMITS.inactive_gas) || !cruise_cancel;
     }
   }
 

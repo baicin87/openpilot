@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from opendbc.can import CANPacker
+from opendbc.can import CANPacker, CANParser
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, Bus, DT_CTRL, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
@@ -159,9 +159,9 @@ class TestSubaruBrakePressed(unittest.TestCase):
 
 class SubaruLong:
   """Runs the controller with openpilot longitudinal and reads back throttle, rpm and brake."""
-  def __init__(self, platform=CAR.SUBARU_IMPREZA_2020):
+  def __init__(self, platform=CAR.SUBARU_IMPREZA_2020, alpha_long=True):
     CarInterface = interfaces[platform]
-    self.CP = CarInterface.get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=True, is_release=False, docs=False)
+    self.CP = CarInterface.get_params(platform, dict.fromkeys(range(7), {}), [], alpha_long=alpha_long, is_release=False, docs=False)
     self.CI = CarInterface(self.CP)
     self.CI.update([(0, [])])
     self.t = 0
@@ -212,6 +212,27 @@ class TestSubaruLong(unittest.TestCase):
       limit = np.interp(v, CarControllerParams.THROTTLE_MAX_BP, CarControllerParams.THROTTLE_MAX_V)
       assert self.car.step(2., float(v), pitch=0.1, seconds=0.2).throttle <= limit
     assert self.car.engage(-0.35, 25.).throttle >= CarControllerParams.THROTTLE_INACTIVE
+
+  def test_eyesight_cannot_add_throttle_through_the_high_bits(self):
+    packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
+    parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_Distance", 20)], 0)
+    for alpha_long, cancel in ((True, False), (True, True), (False, True)):
+      car = SubaruLong(alpha_long=alpha_long)
+      for high_bits in (1, 2, 7):
+        sent = []
+        for _ in range(10):
+          car.t += round(DT_CTRL * 1e9)
+          msg = packer.make_can_msg("ES_Distance", 2, {"Cruise_Throttle": 100, "Signal2": high_bits})
+          car.CI.update([(car.t, [CanData(*msg)])])
+          car.CI.CS.out.cruiseState.enabled = True
+          CC = structs.CarControl(enabled=True, longActive=alpha_long and not cancel, orientationNED=[0., PITCH_OFFSET, 0.])
+          CC.cruiseControl.cancel = cancel
+          CC.actuators.accel = -1.
+          sent += [m for m in car.CI.apply(CC.as_reader(), car.t)[1] if m[0] == 0x221]
+        assert car.CI.CS.es_distance_msg["Signal2"] == high_bits
+        parser.update([(car.t, [CanData(*sent[-1])])])
+        assert parser.vl["ES_Distance"]["Cruise_Throttle"] in (CarControllerParams.THROTTLE_ENGINE_BRAKE, CarControllerParams.THROTTLE_INACTIVE)
+        assert parser.vl["ES_Distance"]["Signal2"] == 1
 
   def test_inactive(self):
     self.car.step(1.)
