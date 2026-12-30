@@ -8,7 +8,7 @@ from openpilot.common.parameterized import parameterized
 from openpilot.cereal import messaging, log
 from opendbc.car.structs import car
 from openpilot.selfdrive.locationd.lagd import LateralLagEstimator, retrieve_initial_lag, masked_normalized_cross_correlation, \
-                                               BLOCK_NUM_NEEDED, BLOCK_SIZE, MIN_OKAY_WINDOW_SEC, VERSION, MIN_LAG, MAX_LAG
+                                               BLOCK_NUM_NEEDED, BLOCK_SIZE, MIN_OKAY_WINDOW_SEC, VERSION, MIN_LAG, MAX_LAG, MIN_VEGO
 from openpilot.common.params import Params
 from openpilot.common.hardware import PC
 
@@ -128,6 +128,24 @@ class TestLagd(OpenpilotTestCase):
     assert np.allclose(msg.lateralDelay.lateralDelayEstimateStd, 0.0, atol=0.01)
     assert msg.lateralDelay.validBlocks == BLOCK_NUM_NEEDED
     assert msg.lateralDelay.calPerc == 100
+
+  def test_initial_lag_at_low_speed(self):
+    lag_frames, max_speed = LAGD_MAX_LAG_FRAMES - 2, 10.0
+    learned_lag, initial_lag = lag_frames * DT, 0.3
+    for enabled in (True, False):
+      with self.subTest(enabled=enabled):
+        mocked_CP = car.CarParams(steerActuatorDelay=0.1, initialSteerDelayMaxSpeed=max_speed if enabled else 0.0)
+        estimator = LateralLagEstimator(mocked_CP, DT, min_recovery_buffer_sec=0.0, min_yr=0.0)
+        process_messages(estimator, lag_frames, int(MIN_OKAY_WINDOW_SEC / DT) + BLOCK_NUM_NEEDED * BLOCK_SIZE)
+
+        halfway = (max_speed + MIN_VEGO) / 2
+        for v_ego, low_speed_lag in ((0.0, initial_lag), (max_speed, initial_lag), (halfway, (initial_lag + learned_lag) / 2),
+                                     (MIN_VEGO, learned_lag), (40.0, learned_lag)):
+          estimator.handle_log(estimator.t, "carState", car.CarState(vEgo=v_ego))
+          msg = estimator.get_msg(True)
+          assert np.allclose(msg.lateralDelay.lateralDelay, low_speed_lag if enabled else learned_lag, atol=0.01)
+          # the learned value, which is also the saved one, doesn't change
+          assert np.allclose(msg.lateralDelay.lateralDelayEstimate, learned_lag, atol=0.01)
 
   def test_estimator_masking(self):
     mocked_CP, lag_frames = car.CarParams(steerActuatorDelay=0.5), random.randint(LAGD_MIN_LAG_FRAMES, LAGD_MAX_LAG_FRAMES - 1)
