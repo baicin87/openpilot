@@ -70,6 +70,8 @@ class CarInterface(CarInterfaceBase):
 
     elif candidate == CAR.SUBARU_IMPREZA_2020:
       ret.steerActuatorDelay = 0.1
+      # openpilot learns 0.47 s on the highway, the delay measured on this car at 40-80 km/h is about 0.30 s
+      ret.initialSteerDelayMaxSpeed = 10.
       # EU Impreza 2020: values learned by torqued on this car with STEER_MAX 1439 (12000 points)
       # torque_data defaults are 2.61 / 0.15, also used as substitute by the Crosstrek and Forester hybrids
       ret.lateralTuning.torque.latAccelFactor = 1.87

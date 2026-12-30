@@ -531,6 +531,7 @@ struct CarParams {
   stopAccel @60 :Float32; # Required acceleration to keep vehicle stationary
 
   steerActuatorDelay @36 :Float32; # Steering wheel actuator delay in seconds
+  initialSteerDelayMaxSpeed @78 :Float32; # m/s, optional. Up to this speed the learned delay isn't used, above it blends in
   longitudinalActuatorDelay @58 :Float32; # Gas/Brake actuator delay in seconds
   openpilotLongitudinalControl @37 :Bool; # is openpilot doing the longitudinal control?
   carVin @38 :Text; # VIN number queried during fingerprinting
