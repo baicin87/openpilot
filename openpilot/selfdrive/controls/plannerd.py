@@ -11,7 +11,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 import openpilot.cereal.messaging as messaging
 
 
-def update_curve_warning(curve_warning, CP, sm):
+def update_curve_warning(curve_warning, CP, sm, cautious):
   lat_accel_factor = None
   if CP.lateralTuning.which() == 'torque':
     torque_params = sm['lateralTorqueParameters']
@@ -20,7 +20,7 @@ def update_curve_warning(curve_warning, CP, sm):
 
   CS, model = sm['carState'], sm['modelV2']
   roll = sm['vehicleParameters'].roll if sm.all_checks(['vehicleParameters']) else 0.0
-  curve_warning.update(sm.logMonoTime['modelV2'] * 1e-9, CS.vEgo, get_lat_accel_limit(lat_accel_factor), roll,
+  curve_warning.update(sm.logMonoTime['modelV2'] * 1e-9, CS.vEgo, get_lat_accel_limit(lat_accel_factor, cautious), roll,
                        CS.leftBlinker or CS.rightBlinker, CS.brakePressed, CS.steeringPressed,
                        model.orientationRate.z, model.velocity.x, model.position.x, model.position.t)
 
@@ -34,6 +34,7 @@ def main():
   cloudlog.info("plannerd got CarParams: %s", CP.brand)
 
   curve_speed_from_steering = params.get_bool("CurveSpeedFromSteering")
+  curve_speed_cautious = curve_speed_from_steering and params.get_bool("CurveSpeedCautious")
 
   ldw = LaneDepartureWarning()
   curve_warning = CurveWarning()
@@ -46,7 +47,11 @@ def main():
   while True:
     sm.update()
     if sm.updated['modelV2']:
-      update_curve_warning(curve_warning, CP, sm)
+      # can be changed while driving
+      if curve_speed_from_steering and sm['modelV2'].frameId % 40 == 1:
+        curve_speed_cautious = params.get_bool("CurveSpeedCautious")
+
+      update_curve_warning(curve_warning, CP, sm, curve_speed_cautious)
 
       longitudinal_planner.update(sm, curve_warning.advised_speed if curve_speed_from_steering else math.inf)
       longitudinal_planner.publish(sm, pm)

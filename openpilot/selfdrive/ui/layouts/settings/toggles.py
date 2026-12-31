@@ -20,6 +20,10 @@ DESCRIPTIONS = {
     "openpilot slows down for curves with the same limit on every car. When enabled, it also slows down to the advised speed " +
     "shown under MAX, which is based on how much your car can steer. When disabled, that speed is only shown and warned about."
   ),
+  "CurveSpeedCautious": tr_noop(
+    "Keep more steering in reserve in curves: openpilot slows down more for them and warns you earlier. " +
+    "It can be changed while driving. It doesn't replace your attention."
+  ),
   "CombineWithStockAcc": tr_noop(
     "EyeSight's own cruise control stays on behind openpilot. When enabled, the more cautious of the two drives: " +
     "the stronger brake and the lower gas. When disabled, only openpilot does. EyeSight's emergency braking doesn't depend on this setting."
@@ -64,6 +68,12 @@ class TogglesLayout(Widget):
         DESCRIPTIONS["CurveSpeedFromSteering"],
         "road.png",
         True,
+      ),
+      "CurveSpeedCautious": (
+        lambda: tr("Cautious Curve Speed"),
+        DESCRIPTIONS["CurveSpeedCautious"],
+        "road.png",
+        False,
       ),
       "CombineWithStockAcc": (
         lambda: tr("Combine with EyeSight"),
@@ -156,6 +166,8 @@ class TogglesLayout(Widget):
         self._toggles["InitialCruiseSpeedKph"] = self._initial_cruise_speed
 
     self._toggles["CurveSpeedFromSteering"].set_visible(lambda: ui_state.has_longitudinal_control)
+    self._toggles["CurveSpeedCautious"].set_visible(lambda: ui_state.has_longitudinal_control and
+                                                    self._toggles["CurveSpeedFromSteering"].action_item.get_state())
     self._toggles["CombineWithStockAcc"].set_visible(lambda: ui_state.has_longitudinal_control and ui_state.CP is not None and ui_state.CP.brand == "subaru")
 
     self._scroller = Scroller(list(self._toggles.values()), line_separator=True, spacing=0)

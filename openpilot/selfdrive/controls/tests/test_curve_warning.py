@@ -41,6 +41,18 @@ class TestCurveWarning:
     assert get_lat_accel_limit(None) == DEFAULT_LAT_ACCEL
     assert get_lat_accel_limit(10.0) == MAX_LAT_ACCEL
 
+  def test_cautious_keeps_steering_in_reserve(self):
+    cautious = get_lat_accel_limit(1.87, cautious=True)
+    assert cautious < LIMIT < 1.87
+    # slower in the same curve, and warned about curves that are only just within reach
+    v = 40 / 3.6
+    args = ([v / 60] * len(T_IDXS), [v] * len(T_IDXS), [v * i + 40 for i in T_IDXS], T_IDXS)
+    assert advised_speed(v, cautious, 0.0, *args) < advised_speed(v, LIMIT, 0.0, *args)
+    assert first_warning(30, 45) is None
+    assert first_warning(30, 45, limit=cautious) is not None
+    # unknown steering: nothing to keep in reserve
+    assert get_lat_accel_limit(None, cautious=True) == DEFAULT_LAT_ACCEL
+
   def test_road_bank(self):
     # positive yaw rate: banked into the curve the steering needs less torque, away from it more
     v = 40 / 3.6
