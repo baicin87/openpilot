@@ -8,7 +8,9 @@ from openpilot.selfdrive.controls.lib.curve_speed import MAX_LAT_ACCEL
 # Steering authority: the lateral accel reached at full torque on a flat road.
 # On the Impreza 2020 (learned factor 1.67) it was measured at 1.35-1.9 m/s^2 at 27-48 km/h at full torque,
 # the spread explained by the road bank, which is added per curve like latcontrol_torque does
-TORQUE_USE = 1.0             # fraction of latAccelFactor that can be relied on
+# Fraction of latAccelFactor to plan the curves with. The factor is learned above 54 km/h and overestimates slow, tight curves:
+# in 89 minutes with the Impreza at 2.0, 0.95 warned at least 2 s ahead in 13 of the 18 curves that ran out of torque, 1.0 in 11
+TORQUE_USE = 0.95
 MIN_LAT_ACCEL = 0.5          # m/s^2, floor for roads banked away from the curve
 DEFAULT_LAT_ACCEL = 1.6      # m/s^2, cars without a torque tune
 
