@@ -125,6 +125,9 @@ def create_es_lkas_state(packer, frame, es_lkas_state_msg, enabled, visual_alert
   else:
     values["LKAS_Dash_State"] = 0  # LKAS Not enabled
 
+  # Each press of the LKAS button turns EyeSight's lane keeping, which openpilot replaces, on or off: keep the lines on the dash either way
+  values["LKAS_Left_Line_Enable"] = 1
+  values["LKAS_Right_Line_Enable"] = 1
   values["LKAS_Left_Line_Visible"] = int(left_line)
   values["LKAS_Right_Line_Visible"] = int(right_line)
 
