@@ -194,8 +194,9 @@ class SelfdriveD:
       self.events.add(self.startup_event)
       self.startup_event = None
 
-    # Bookmark from the screen or, on a Subaru, from the LKAS button. loggerd keeps the logs around it
-    bookmark = self.sm.updated['bookmarkButton'] or (self.CP.brand == "subaru" and
+    # Bookmark from the screen or, on a Subaru, from the LKAS button. loggerd keeps the logs around it.
+    # In dashcam mode the button is left to the car's own lane keeping
+    bookmark = self.sm.updated['bookmarkButton'] or (self.CP.brand == "subaru" and not self.CP.passive and
                                                      any(be.pressed and be.type == ButtonType.lkas for be in CS.buttonEvents))
     if bookmark:
       self.pm.send('userBookmark', messaging.new_message('userBookmark', valid=True))
