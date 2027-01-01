@@ -1,10 +1,12 @@
 import copy
 from opendbc.can import CANDefine, CANParser
-from opendbc.car import Bus, structs
+from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.subaru.values import DBC, CanBus, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
+
+ButtonType = structs.CarState.ButtonEvent.Type
 
 
 class CarState(CarStateBase):
@@ -19,6 +21,8 @@ class CarState(CarStateBase):
     # what the EPS itself checks to refuse steering at high angles, up to 27 deg from its own angle when parking
     self.vdc_steering_angle = 0.
     self.vdc_speed_kph = 0.
+
+    self.eyesight_lkas_on: bool | None = None
 
     self.brake_lights = False
 
@@ -135,6 +139,13 @@ class CarState(CarStateBase):
 
       self.es_lkas_state_msg = copy.copy(cp_cam.vl["ES_LKAS_State"])
       self.es_brake_msg = copy.copy(cp_es_brake.vl["ES_Brake"])
+
+      # The LKAS button goes straight to EyeSight, each press turns its lane keeping on or off
+      if cp_cam.ts_nanos["ES_LKAS_State"]["LKAS_Dash_State"] > 0:
+        lkas_on = self.es_lkas_state_msg["LKAS_Dash_State"] != 0
+        if self.eyesight_lkas_on not in (None, lkas_on):
+          ret.buttonEvents = create_button_events(1, 0, {1: ButtonType.lkas}) + create_button_events(0, 1, {1: ButtonType.lkas})
+        self.eyesight_lkas_on = lkas_on
 
       # TODO: Hybrid cars don't have ES_Distance, need a replacement
       if not (self.CP.flags & SubaruFlags.HYBRID):

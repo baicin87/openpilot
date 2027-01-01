@@ -72,7 +72,7 @@ class SelfdriveD:
     self.big_model_ready_t = 0.
 
     # Setup sockets
-    self.pm = messaging.PubMaster(['selfdriveState', 'onroadEvents'])
+    self.pm = messaging.PubMaster(['selfdriveState', 'onroadEvents', 'userBookmark'])
 
     self.gps_location_service = get_gps_location_service(self.params)
     self.gps_packets = [self.gps_location_service]
@@ -91,7 +91,7 @@ class SelfdriveD:
     self.sm = messaging.SubMaster(['deviceState', 'pandaStates', 'peripheralState', 'modelV2', 'extrinsicsCalibration',
                                    'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'deviceMotion', 'lateralDelay',
                                    'managerState', 'vehicleParameters', 'radarState', 'lateralTorqueParameters',
-                                   'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'userBookmark',
+                                   'controlsState', 'carControl', 'driverAssistance', 'alertDebug', 'bookmarkButton',
                                    'lateralManeuverPlan'] + \
                                    self.camera_packets + self.sensor_packets + self.gps_packets,
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
@@ -194,13 +194,18 @@ class SelfdriveD:
       self.events.add(self.startup_event)
       self.startup_event = None
 
+    # Bookmark from the screen or, on a Subaru, from the LKAS button. loggerd keeps the logs around it
+    bookmark = self.sm.updated['bookmarkButton'] or (self.CP.brand == "subaru" and
+                                                     any(be.pressed and be.type == ButtonType.lkas for be in CS.buttonEvents))
+    if bookmark:
+      self.pm.send('userBookmark', messaging.new_message('userBookmark', valid=True))
+
     # Don't add any more events if not initialized
     if not self.initialized:
       self.events.add(EventName.selfdriveInitializing)
       return
 
-    # Check for user bookmark press
-    if self.sm.updated['userBookmark']:
+    if bookmark:
       prime_type = self.params.get("PrimeType")
       paired = prime_type is not None and int(prime_type) >= 0
       self.events.add(EventName.userBookmark if paired else EventName.userBookmarkNotPaired)
