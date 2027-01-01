@@ -166,6 +166,12 @@ class TestSubaruLkasButton(unittest.TestCase):
     assert self._run(0.5, None) == 0
     assert self._run(0.5, 1) == 0
 
+  def test_lines_stay_on(self):
+    for enabled in (False, True):
+      for lkas_on in (0, 1, 0):
+        self._run(0.5, lkas_on, enabled)
+        assert set(self.lines) == {(1, 1)}
+
 
 class TestSubaruBrakePressed(unittest.TestCase):
   @staticmethod
