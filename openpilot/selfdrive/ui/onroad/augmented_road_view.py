@@ -1,3 +1,4 @@
+import time
 import numpy as np
 import raylib_nb as rl
 from openpilot.cereal import log
@@ -24,6 +25,7 @@ BORDER_COLORS = {
   UIStatus.OVERRIDE: rl.Color(0x89, 0x92, 0x8D, 0xFF),  # Gray for override state
   UIStatus.ENGAGED: rl.Color(0x16, 0x7F, 0x40, 0xFF),  # Green for engaged state
 }
+BOOKMARK_FLASH_TIME = 0.6  # s, the border goes white when a bookmark is saved and fades back
 
 WIDE_CAM_MAX_SPEED = 5.0  # m/s (11 mph)
 ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
@@ -42,6 +44,7 @@ class AugmentedRoadView(CameraView):
     self._matrix_cache_key = (0, 0.0, 0.0, stream_type)
     self._cached_matrix: np.ndarray | None = None
     self._content_rect = rl.Rectangle()
+    self._bookmark_time = -BOOKMARK_FLASH_TIME
 
     self.model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
@@ -101,10 +104,18 @@ class AugmentedRoadView(CameraView):
     # We only call click callback on press
     pass
 
+  def _get_border_color(self, now: float) -> rl.Color:
+    color = BORDER_COLORS.get(ui_state.status, BORDER_COLORS[UIStatus.DISENGAGED])
+    if ui_state.sm.updated['userBookmark']:
+      self._bookmark_time = now
+
+    white = max(1 - (now - self._bookmark_time) / BOOKMARK_FLASH_TIME, 0)
+    return rl.Color(*(round(c + (255 - c) * white) for c in (color.r, color.g, color.b)), color.a)
+
   def _draw_border(self, rect: rl.Rectangle):
     rl.draw_rectangle_lines_ex(rect, UI_BORDER_SIZE, rl.BLACK)
     border_roundness = 0.12
-    border_color = BORDER_COLORS.get(ui_state.status, BORDER_COLORS[UIStatus.DISENGAGED])
+    border_color = self._get_border_color(time.monotonic())
     border_rect = rl.Rectangle(rect.x + UI_BORDER_SIZE, rect.y + UI_BORDER_SIZE,
                                rect.width - 2 * UI_BORDER_SIZE, rect.height - 2 * UI_BORDER_SIZE)
     rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
