@@ -129,6 +129,44 @@ class TestSubaruSteerPause(unittest.TestCase):
     assert not self._paused(STEER_PAUSE_ANGLE + 50)
 
 
+class TestSubaruLkasButton(unittest.TestCase):
+  """Each press turns EyeSight's own lane keeping on or off, there's no message for the button itself."""
+  def setUp(self):
+    CarInterface = interfaces[CAR.SUBARU_IMPREZA_2020]
+    self.CI = CarInterface(CarInterface.get_params(CAR.SUBARU_IMPREZA_2020, dict.fromkeys(range(7), {}), [], alpha_long=False,
+                                                   is_release=False, docs=False))
+    self.packer = CANPacker(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt])
+    self.parser = CANParser(DBC[CAR.SUBARU_IMPREZA_2020][Bus.pt], [("ES_LKAS_State", 10)], 0)
+    self.t = 0
+
+  def _run(self, seconds, lkas_on, enabled=False):
+    """EyeSight's state is None when it's silent. Returns the presses, self.lines has the lines sent to the dash."""
+    presses, self.lines = 0, []
+    for _ in range(round(seconds / DT_CTRL)):
+      self.t += round(DT_CTRL * 1e9)
+      values = {"LKAS_Dash_State": lkas_on, "LKAS_Left_Line_Enable": lkas_on, "LKAS_Right_Line_Enable": lkas_on}
+      msgs = [] if lkas_on is None else [CanData(*self.packer.make_can_msg("ES_LKAS_State", 2, values))]
+      events = self.CI.update([(self.t, msgs)]).buttonEvents
+      assert all(e.type == structs.CarState.ButtonEvent.Type.lkas for e in events)
+      presses += sum(e.pressed for e in events)
+      sent = [CanData(*m) for m in self.CI.apply(structs.CarControl(enabled=enabled).as_reader(), self.t)[1] if m[0] == 0x322]
+      if sent:
+        self.parser.update([(self.t, sent)])
+        vl = self.parser.vl["ES_LKAS_State"]
+        self.lines.append((vl["LKAS_Left_Line_Enable"], vl["LKAS_Right_Line_Enable"]))
+    return presses
+
+  def test_every_press_once(self):
+    for first in (0, 1):
+      self.setUp()
+      assert self._run(0.5, first) == 0
+      assert [self._run(0.5, state) for state in (1 - first, first, first, 1 - first)] == [1, 1, 0, 1]
+
+  def test_starting_is_not_a_press(self):
+    assert self._run(0.5, None) == 0
+    assert self._run(0.5, 1) == 0
+
+
 class TestSubaruBrakePressed(unittest.TestCase):
   @staticmethod
   def _brake_pressed(platform=CAR.SUBARU_IMPREZA_2020, firm=False, light=False, own_braking=False):
